@@ -33,4 +33,14 @@ date: 2020-03-04 22:24:37
 windows版vpn, 下载直接打开exe即可
 [V2rayN](https://www.lanzoui.com/i9q97lc)
 
+<!-- {# Modify xyli 20261231 区分站内订阅说明和原推广入口
 订阅地址: [地址](https://efanccyun.net/aff.php?aff=6200)
+#} -->
+装好 v2rayN 后，如果节点列表还是空的，可以参考[如何在 v2rayN 中添加饿饭云订阅](/posts/40064.html)。
+
+<!-- {# Modify xyli 20261231 统一饿饭云推广链接
+<a href="https://efanccyun.net/aff.php?aff=6200" target="_blank" rel="sponsored noopener">饿饭云旧推广入口</a>用于打开服务网站，个人订阅地址需要登录后从账户里复制。
+Modify xyli 20261231 简化饿饭云链接文字
+登录<a href="https://api.efanapi.com/aff.php?aff=6200" target="_blank" rel="sponsored noopener">饿饭云（推广链接）</a>后，可以从账户里复制个人订阅地址。
+#} -->
+登录<a href="https://api.efanapi.com/aff.php?aff=6200" target="_blank" rel="sponsored noopener">饿饭云</a>后，可以从账户里复制个人订阅地址。

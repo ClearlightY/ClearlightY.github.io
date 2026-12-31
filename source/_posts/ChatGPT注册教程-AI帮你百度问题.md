@@ -27,8 +27,13 @@ ChatGPT可以解答的领域非常广泛，以下是一些具体的示例：
 # 第一步：注册工具准备
 在注册ChatGPT之前，需要准备好以下几个工具：
 
-- 一个邮箱（我们用的Gmail邮箱，经测试其他邮箱也可以）
+<!-- {# Modify xyli 20261231 补充站内介绍并标明原推广入口
 - 科学上网工具（如果没有可以参考文章: [饿饭cc云/饿饭云](https://api.efanapi.com/aff.php?aff=6200) 使用教程可以看饿饭云官网，里面是有如何使用工具教程的）
+Modify xyli 20261231 用服务名称连接饿饭云，保留站内使用指南
+- 科学上网工具（初次使用可以先看[饿饭云与 v2rayN 使用指南](/posts/40064.html)，已有账号可以直接打开<a href="https://api.efanapi.com/aff.php?aff=6200" target="_blank" rel="sponsored noopener">饿饭云入口（推广链接）</a>）
+#} -->
+- 一个邮箱（我们用的Gmail邮箱，经测试其他邮箱也可以）
+- 科学上网工具（如果你用的是<a href="https://api.efanapi.com/aff.php?aff=6200" target="_blank" rel="sponsored noopener">饿饭云</a>，可以参考[饿饭云与 v2rayN 使用指南](/posts/40064.html)）
 - 一个国外手机号（后文将详细告诉你如何花5元（20230315：14元）人民币获取一个临时国外手机号）
 在以上三个工具中，可能大部分人前两个工具已经有了。但很多人没有国外手机号。下面我们一起来看一下如何快速，低费用获取一个能接收ChatGPT验证短信的国外手机号。
 
