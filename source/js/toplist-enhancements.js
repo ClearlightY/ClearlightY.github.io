@@ -468,7 +468,7 @@
       e.isWatchHit = matchesKeywords(e.title, appState.prefs.watchlist);
       e.isMuted = matchesKeywords(e.title, appState.prefs.mutelist);
       if (e.isWatchHit) stats.watchHits += 1;
-      e.heatPct = e.heat > 0 ? Math.min(100, Math.round(Math.sqrt(e.heat / maxHeat) * 100)) : 0;
+      e.heatPct = e.heat > 0 ? Math.min(100, Math.max(4, Math.round(Math.pow(e.heat / maxHeat, 0.72) * 100))) : 0;
 
       if (!hasBaseline) {
         e.direction = 'none';
@@ -530,7 +530,7 @@
           de.shortLabel = '\u843d\u699c (\u539f#' + de.rank + ')';
           de.longLabel = '\u4e0a\u4e00\u57fa\u51c6\u65f6\u6bb5\u6392\u540d #' + de.rank + '\uff0c\u672c\u65f6\u6bb5\u5df2\u843d\u699c';
           de.emphasis = de.rank <= 15 ? 'rise' : 'default';
-          de.heatPct = de.heat > 0 ? Math.min(100, Math.round(Math.sqrt(de.heat / prevMaxHeat) * 100)) : 0;
+          de.heatPct = de.heat > 0 ? Math.min(100, Math.max(4, Math.round(Math.pow(de.heat / prevMaxHeat, 0.72) * 100))) : 0;
           de.isWatchHit = matchesKeywords(de.title, appState.prefs.watchlist);
           de.isMuted = matchesKeywords(de.title, appState.prefs.mutelist);
           dropped.push(de);
@@ -763,7 +763,7 @@
 
   function renderMiniActivitySvg(activity, activeHour) {
     if (!activity || !activity.length) return '';
-    var w = 270, h = 82, padB = 16, padT = 8;
+    var w = 270, h = 88, padB = 18, padT = 12;
     var maxVal = 1;
     for (var i = 0; i < activity.length; i++) {
       if (activity[i].totalHeat > maxVal) maxVal = activity[i].totalHeat;
@@ -771,14 +771,19 @@
     var step = w / activity.length;
     var barW = Math.max(4, Math.min(14, step - 3));
     var bars = activity.map(function(pt, idx) {
-      var bh = Math.max(4, Math.round((pt.totalHeat / maxVal) * (h - padB - padT)));
-      var x = (idx * step + (step - barW) / 2).toFixed(1);
+      var ratio = pt.totalHeat > 0 ? Math.pow(pt.totalHeat / maxVal, 0.72) : 0;
+      var bh = Math.max(5, Math.round(ratio * (h - padB - padT)));
+      var cx = idx * step + step / 2;
+      var x = (cx - barW / 2).toFixed(1);
       var y = (h - padB - bh).toFixed(1);
       var isAct = pt.hour === activeHour;
-      var label = (idx === 0 || idx === activity.length - 1 || idx === Math.floor(activity.length / 2))
-        ? '<text x="' + (idx * step + step / 2).toFixed(1) + '" y="' + (h - 2) + '" text-anchor="middle" font-size="9" fill="var(--tl-text-sec)">' + esc(pt.hour.slice(0, 2)) + '</text>'
+      var dot = isAct
+        ? '<circle cx="' + cx.toFixed(1) + '" cy="' + Math.max(4, (h - padB - bh - 5)).toFixed(1) + '" r="2.3" fill="var(--tl-accent)" pointer-events="none"/>'
         : '';
-      return '<rect class="tl-mini-bar' + (isAct ? ' is-active' : '') + '" data-action="pick-hour" data-hour="' + esc(pt.hour) + '" x="' + x + '" y="' + y + '" width="' + barW.toFixed(1) + '" height="' + bh + '" rx="2.5"><title>' + esc(pt.hour + ' · Top1: ' + pt.topTitle + ' · NEW ' + pt.newCount) + '</title></rect>' + label;
+      var label = (idx === 0 || idx === activity.length - 1 || idx === Math.floor(activity.length / 2))
+        ? '<text x="' + cx.toFixed(1) + '" y="' + (h - 3) + '" text-anchor="middle" font-size="9" fill="var(--tl-text-sec)">' + esc(pt.hour.slice(0, 2)) + '\u65f6</text>'
+        : '';
+      return '<rect class="tl-mini-bar' + (isAct ? ' is-active' : '') + '" data-action="pick-hour" data-hour="' + esc(pt.hour) + '" data-bar-heat="' + esc(formatHeatShort(pt.totalHeat)) + '" data-bar-new="' + pt.newCount + '" data-bar-top="' + esc(pt.topTitle) + '" x="' + x + '" y="' + y + '" width="' + barW.toFixed(1) + '" height="' + bh + '" rx="2.5"/>' + dot + label;
     }).join('');
     return '<svg class="tl-mini-chart" viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="\u4eca\u65e5\u5404\u65f6\u6bb5\u70ed\u5ea6\u6ce2\u52a8">' + bars + '</svg>';
   }
@@ -985,42 +990,43 @@
 
     var trendHtml = e.direction !== 'none'
       ? '<span class="tl-trend tl-trend--' + esc(e.direction) + '" title="' + esc(e.longLabel) + '">' + esc(e.shortLabel) + '</span>'
-      : '';
-
-    var deltaHtml = '';
-    if (e.heatDelta && Math.abs(e.heatDelta) >= 10000) {
-      var up = e.heatDelta > 0;
-      deltaHtml = '<span class="tl-heat-delta tl-heat-delta--' + (up ? 'up' : 'down') + '" title="\u70ed\u5ea6\u53d8\u5316">' + esc(formatHeatCompact(e.heatDelta)) + '</span>';
-    }
+      : '<span class="tl-trend tl-trend--empty" aria-hidden="true"></span>';
 
     var heatHtml = e.heat
-      ? '<span class="tl-heat-group"><span class="tl-heat" title="\u70ed\u5ea6">' + esc(formatHeat(e.heat)) + '</span>' + deltaHtml + '</span>'
-      : '';
+      ? '<span class="tl-heat-cell" title="\u70ed\u5ea6 ' + esc(formatHeat(e.heat)) + '"><span class="tl-heat-val">' + esc(formatHeat(e.heat)) + '</span><span class="tl-heat-bar" style="--p:' + e.heatPct + '%" aria-hidden="true"></span></span>'
+      : '<span class="tl-heat-cell tl-heat-cell--empty" aria-hidden="true"></span>';
+
+    var deltaHtml = '<span class="tl-heat-delta tl-heat-delta--empty" aria-hidden="true"></span>';
+    if (e.heatDelta && Math.abs(e.heatDelta) >= 10000) {
+      var up = e.heatDelta > 0;
+      deltaHtml = '<span class="tl-heat-delta tl-heat-delta--' + (up ? 'up' : 'down') + '" title="\u8f83\u4e0a\u4e00\u57fa\u51c6\u65f6\u6bb5\u70ed\u5ea6\u53d8\u5316">' + esc(formatHeatCompact(e.heatDelta)) + '</span>';
+    }
 
     var actionsHtml = opts.compact ? '' : (
       '<span class="tl-row__actions">' +
-        '<button type="button" class="tl-micro-btn" data-action="open-trajectory" data-title="' + esc(e.title) + '" title="\u67e5\u770b\u4eca\u65e5\u6392\u540d\u4e0e\u70ed\u5ea6\u8f68\u8ff9" aria-label="\u67e5\u770b\u8d8b\u52bf\u8f68\u8ff9">' +
+        '<button type="button" class="tl-micro-btn tl-micro-btn--primary" data-action="open-trajectory" data-title="' + esc(e.title) + '" title="\u67e5\u770b\u4eca\u65e5\u6392\u540d\u4e0e\u70ed\u5ea6\u8f68\u8ff9" aria-label="\u67e5\u770b\u8d8b\u52bf\u8f68\u8ff9">' +
           '<svg viewBox="0 0 24 24"><path d="M3 17.5L9.5 11l4 4L21 6.5M21 6.5h-5m5 0v5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
         '</button>' +
-        '<button type="button" class="tl-micro-btn" data-action="copy-title" data-title="' + esc(e.title) + '" title="\u590d\u5236\u8bdd\u9898\u6807\u9898" aria-label="\u590d\u5236\u6807\u9898">' +
+        '<button type="button" class="tl-micro-btn tl-micro-btn--secondary" data-action="copy-title" data-title="' + esc(e.title) + '" title="\u590d\u5236\u8bdd\u9898\u6807\u9898" aria-label="\u590d\u5236\u6807\u9898">' +
           '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>' +
         '</button>' +
-        '<button type="button" class="tl-micro-btn" data-action="open-ext-search" data-title="' + esc(e.title) + '" title="\u591a\u5e73\u53f0\u641c\u7d22\u67e5\u8bc1" aria-label="\u591a\u5e73\u53f0\u641c\u7d22">' +
+        '<button type="button" class="tl-micro-btn tl-micro-btn--secondary" data-action="open-ext-search" data-title="' + esc(e.title) + '" title="\u591a\u5e73\u53f0\u641c\u7d22\u67e5\u8bc1" aria-label="\u591a\u5e73\u53f0\u641c\u7d22">' +
           '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>' +
         '</button>' +
       '</span>'
     );
 
     var compareAttr = opts.colSide ? (' data-compare-col="' + opts.colSide + '" data-topic-key="' + esc(e.title) + '"') : '';
+    var rowTitleAttr = opts.compact ? '' : (' data-row-title="' + esc(e.title) + '"');
 
-    return '<li class="' + rowCls + '" data-rank="' + e.rank + '" data-trend="' + esc(e.direction) + '" data-emphasis="' + esc(e.emphasis) + '"' + compareAttr + ' style="--heat-pct:' + e.heatPct + '%">' +
+    return '<li class="' + rowCls + '" data-rank="' + e.rank + '" data-trend="' + esc(e.direction) + '" data-emphasis="' + esc(e.emphasis) + '"' + compareAttr + rowTitleAttr + '>' +
       '<span class="tl-rank" aria-hidden="true">' + e.rank + '</span>' +
       '<div class="tl-row__main">' +
         watchHtml +
         '<a class="tl-row__link" target="_blank" rel="noopener" href="' + esc(e.url) + '">' + esc(e.title) + '</a>' +
         labelHtml + catHtml +
       '</div>' +
-      '<div class="tl-row__meta">' + trendHtml + heatHtml + actionsHtml + '</div>' +
+      '<div class="tl-row__meta">' + trendHtml + heatHtml + deltaHtml + actionsHtml + '</div>' +
     '</li>';
   }
 
@@ -1056,15 +1062,13 @@
       segBtns[s].setAttribute('aria-selected', activeView ? 'true' : 'false');
     }
 
-    var metaCompare = root.querySelector('.tl-meta-strip__compare');
-    if (metaCompare) {
-      if (appState.view === 'digest') {
-        metaCompare.textContent = dayData.d + ' \u5168\u65e5\u7cbe\u534e\u603b\u89c8\uff08' + dayData.hours.length + ' \u4e2a\u65f6\u6bb5\uff09';
-      } else if (appState.view === 'compare') {
-        metaCompare.textContent = '\u81ea\u7531\u53cc\u680f\u5bf9\u6bd4 \u00b7 \u60ac\u505c\u540c\u8bdd\u9898\u8de8\u680f\u9ad8\u4eae';
-      } else if (snap) {
-        metaCompare.textContent = snap.hour + ' \u00b7 ' + snap.compareText;
-      }
+    var cmpBadge = root.querySelector('[data-role="compare-badge"]');
+    if (cmpBadge && snap) {
+      var shortCmp = !snap.hasBaseline
+        ? '\u65e0\u57fa\u51c6'
+        : (snap.crossDay ? ('\u5bf9\u6bd4\u6628\u65e5 ' + snap.compareFrom.slice(-5)) : ('\u5bf9\u6bd4 ' + snap.compareFrom));
+      cmpBadge.textContent = shortCmp;
+      cmpBadge.setAttribute('title', snap.hour + ' \u00b7 ' + snap.compareText);
     }
 
     // Hour Strip (visible in hourly view)
@@ -1211,9 +1215,22 @@
         : '<div class="tl-side-card__sub">\u6dfb\u52a0 AI\u3001Claude\u3001A\u80a1\u7b49\u5173\u952e\u8bcd\uff0c\u4e0a\u699c\u81ea\u52a8\u9ad8\u4eae\u63d0\u9192</div>') +
     '</div>';
 
+    var activeActivityPt = null;
+    if (digest && digest.hourlyActivity) {
+      for (var ai = 0; ai < digest.hourlyActivity.length; ai++) {
+        if (digest.hourlyActivity[ai].hour === snap.hour) {
+          activeActivityPt = digest.hourlyActivity[ai];
+          break;
+        }
+      }
+    }
+    var chartMetaText = activeActivityPt
+      ? (snap.hour + ' \u603b\u70ed\u5ea6 ' + formatHeatShort(activeActivityPt.totalHeat) + (snap.hasBaseline ? (' \u00b7 NEW ' + snap.stats.new) : ''))
+      : '\u70b9\u51fb\u67f1\u6761\u5207\u6362\u65f6\u6bb5';
+
     var sidebarHtml =
       '<div class="tl-side-card">' +
-        '<div class="tl-side-card__head"><h3 class="tl-side-card__title">\u5f53\u65e5\u70ed\u5ea6\u6ce2\u52a8</h3><span class="tl-side-card__sub">\u70b9\u51fb\u67f1\u6761\u5207\u6362\u65f6\u6bb5</span></div>' +
+        '<div class="tl-side-card__head"><h3 class="tl-side-card__title">\u5f53\u65e5\u70ed\u5ea6\u6ce2\u52a8</h3><span class="tl-side-card__sub tl-side-card__sub--stat">' + esc(chartMetaText) + '</span></div>' +
         (digest ? renderMiniActivitySvg(digest.hourlyActivity, snap.hour) : '') +
       '</div>' +
       '<div class="tl-side-card">' +
@@ -1535,6 +1552,8 @@
       appState.compareRightDate = '';
       appState.compareRightHour = '';
       renderCurrent();
+      var hs = appState.root && appState.root.querySelector('.tl-hour-strip');
+      if (hs) hs.scrollLeft = 0;
 
       // Silently warm the next adjacent day (prev day in history) for effortless sequential browsing
       var nextPrev = getAdjacentDate(1);
@@ -2158,6 +2177,26 @@
     portal.appendChild(tip);
   }
 
+  function showMiniBarTooltip(barEl) {
+    if (!isDesktop() || !barEl) return;
+    var hr = barEl.getAttribute('data-hour') || '';
+    var heat = barEl.getAttribute('data-bar-heat') || '';
+    var nCnt = barEl.getAttribute('data-bar-new') || '0';
+    var topT = barEl.getAttribute('data-bar-top') || '';
+    if (!hr) return;
+    closePopovers();
+    var rect = barEl.getBoundingClientRect();
+    var portal = ensurePortal();
+    var tip = document.createElement('div');
+    tip.className = 'tl-hour-tooltip';
+    tip.innerHTML =
+      '<div class="tl-hour-tooltip__top">' + esc(hr) + ' \u00b7 \u603b\u70ed\u5ea6 ' + esc(heat) + ' \u00b7 NEW ' + esc(nCnt) + '</div>' +
+      (topT ? '<div class="tl-hour-tooltip__sub">#1 ' + esc(topT) + '</div>' : '');
+    tip.style.top = Math.max(12, rect.top - 54) + 'px';
+    tip.style.left = Math.max(12, Math.min(window.innerWidth - 284, rect.left - 90)) + 'px';
+    portal.appendChild(tip);
+  }
+
   /* -------------------- Step Navigation Helpers -------------------- */
   function stepDay(delta) {
     var days = appState.index ? appState.index.days : [];
@@ -2177,7 +2216,7 @@
     renderCurrent();
     var activeBtn = appState.root.querySelector('.tl-hour-tab.is-active');
     if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
-      try { activeBtn.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest', inline: 'center' }); } catch (err) {}
+      try { activeBtn.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest', inline: 'nearest' }); } catch (err) {}
     }
   }
 
@@ -2315,12 +2354,20 @@
       return '';
     }
     on(root, 'mouseover', function(e) {
+      var miniBar = e.target && e.target.closest ? e.target.closest('.tl-mini-bar[data-bar-heat]') : null;
+      if (miniBar) {
+        showMiniBarTooltip(miniBar);
+        return;
+      }
       var targetDate = resolvePrefetchTarget(e.target);
       if (!targetDate) return;
       clearTimeout(dayHoverTimer);
       dayHoverTimer = setTimeout(function() { prefetchDay(targetDate); }, 80);
     });
     on(root, 'mouseout', function(e) {
+      if (e.target && e.target.closest && e.target.closest('.tl-mini-bar[data-bar-heat]')) {
+        closePopovers();
+      }
       if (resolvePrefetchTarget(e.target)) clearTimeout(dayHoverTimer);
     });
     on(root, 'pointerdown', function(e) {
@@ -2341,7 +2388,16 @@
       }
 
       var actionEl = e.target.closest('[data-action]');
-      if (!actionEl || !root.contains(actionEl)) return;
+      if (!actionEl || !root.contains(actionEl)) {
+        // Clicking anywhere on a row's non-link area directly opens the Topic Trajectory Drawer
+        if (!e.target.closest('a, button, input, select, .tl-row__actions')) {
+          var rowEl = e.target.closest('.tl-row[data-row-title]');
+          if (rowEl && root.contains(rowEl)) {
+            openTrajectoryDrawer(rowEl.getAttribute('data-row-title'));
+          }
+        }
+        return;
+      }
       var action = actionEl.getAttribute('data-action');
 
       if (action === 'pick-day') {
@@ -2355,7 +2411,7 @@
         appState.currentHour = actionEl.getAttribute('data-hour');
         renderCurrent();
         if (typeof actionEl.scrollIntoView === 'function') {
-          try { actionEl.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest', inline: 'center' }); } catch (err) {}
+          try { actionEl.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest', inline: 'nearest' }); } catch (err) {}
         }
       } else if (action === 'jump-hour-from-digest') {
         appState.view = 'hourly';

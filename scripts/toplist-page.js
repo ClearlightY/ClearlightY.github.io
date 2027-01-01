@@ -492,7 +492,7 @@ function computeSsrLatestHour(dayCompact) {
       }
     }
 
-    const ratio = heat > 0 ? Math.min(100, Math.round(Math.sqrt(heat / maxHeat) * 100)) : 0;
+    const ratio = heat > 0 ? Math.min(100, Math.max(4, Math.round(Math.pow(heat / maxHeat, 0.72) * 100))) : 0;
     return { rank, title, heat, label, cat, isAd, url, direction, shortLabel, emphasis, ratio };
   });
 
@@ -510,14 +510,15 @@ function renderSsrList(ssr) {
   const itemsHtml = ssr.entries.map(e => {
     const trendHtml = e.direction !== 'none'
       ? `<span class="tl-trend tl-trend--${e.direction}">${escapeHtml(e.shortLabel)}</span>`
-      : '';
+      : '<span class="tl-trend tl-trend--empty" aria-hidden="true"></span>';
     const heatHtml = e.heat
-      ? `<span class="tl-heat">${escapeHtml(formatHeat(e.heat))}</span>`
-      : '';
+      ? `<span class="tl-heat-cell" title="\u70ed\u5ea6 ${escapeHtml(formatHeat(e.heat))}"><span class="tl-heat-val">${escapeHtml(formatHeat(e.heat))}</span><span class="tl-heat-bar" style="--p:${e.ratio}%" aria-hidden="true"></span></span>`
+      : '<span class="tl-heat-cell tl-heat-cell--empty" aria-hidden="true"></span>';
+    const deltaHtml = '<span class="tl-heat-delta tl-heat-delta--empty" aria-hidden="true"></span>';
     const labelHtml = e.label
       ? `<span class="tl-wb-tag">${escapeHtml(e.label)}</span>`
       : '';
-    return `<li class="tl-row" data-rank="${e.rank}" data-trend="${e.direction}" data-emphasis="${e.emphasis}" style="--heat-pct:${e.ratio}%"><span class="tl-rank" aria-hidden="true">${e.rank}</span><div class="tl-row__main"><a class="tl-row__link" target="_blank" rel="noopener" href="${escapeHtml(e.url)}">${escapeHtml(e.title)}</a>${labelHtml}</div><div class="tl-row__meta">${trendHtml}${heatHtml}</div></li>`;
+    return `<li class="tl-row" data-rank="${e.rank}" data-trend="${e.direction}" data-emphasis="${e.emphasis}" data-row-title="${escapeHtml(e.title)}"><span class="tl-rank" aria-hidden="true">${e.rank}</span><div class="tl-row__main"><a class="tl-row__link" target="_blank" rel="noopener" href="${escapeHtml(e.url)}">${escapeHtml(e.title)}</a>${labelHtml}</div><div class="tl-row__meta">${trendHtml}${heatHtml}${deltaHtml}</div></li>`;
   }).join('\n');
 
   return `<ol class="tl-list" data-ssr="1">\n${itemsHtml}\n</ol>`;
@@ -555,14 +556,17 @@ function renderTopListPage(hexo) {
 
   const quickDays = days.slice(0, 6);
   const quickDaysHtml = quickDays.map((day, idx) =>
-    `<button type="button" class="tl-day-pill${idx === 0 ? ' is-active' : ''}" data-action="pick-day" data-date="${escapeHtml(day.dateKey)}">${escapeHtml(idx === 0 ? day.dateKey : day.dateKey.slice(5))}${idx === 0 ? '<span class="tl-badge-latest">\u6700\u65b0</span>' : ''}</button>`
+    `<button type="button" class="tl-day-pill${idx === 0 ? ' is-active' : ''}" data-action="pick-day" data-date="${escapeHtml(day.dateKey)}" title="${escapeHtml(day.dateKey)}">${idx === 0 ? '<span class="tl-live-dot" aria-hidden="true"></span>\u4eca\u65e5' : escapeHtml(day.dateKey.slice(5))}</button>`
   ).join('');
 
   const hourTabsHtml = latestDay.compactPayload.hours.map((h, idx) =>
     `<button type="button" class="tl-hour-tab${idx === 0 ? ' is-active' : ''}" role="tab" aria-selected="${idx === 0 ? 'true' : 'false'}" data-action="pick-hour" data-hour="${escapeHtml(h.h)}">${escapeHtml(h.h)}</button>`
   ).join('');
 
-  const summaryCompare = ssr && ssr.hasBaseline
+  const shortCompare = ssr && ssr.hasBaseline
+    ? (ssr.crossDay ? `\u5bf9\u6bd4\u6628\u65e5 ${ssr.compareFrom.slice(-5)}` : `\u5bf9\u6bd4 ${ssr.compareFrom}`)
+    : '\u65e0\u57fa\u51c6\u65f6\u6bb5';
+  const fullCompare = ssr && ssr.hasBaseline
     ? (ssr.gapHours === 1 && !ssr.crossDay
       ? `\u5bf9\u6bd4 ${ssr.compareFrom}\uff08\u4e0a\u4e00\u5c0f\u65f6\uff09`
       : (ssr.gapHours === 1 && ssr.crossDay
@@ -610,15 +614,11 @@ function renderTopListPage(hexo) {
       </div>
     </div>
 
-    <div class="tl-meta-strip">
-      <span class="tl-meta-strip__status">\u6700\u65b0\u66f4\u65b0\uff1a<strong>${escapeHtml(latestDay.latestUpdatedAt || latestDay.dateKey)}</strong> \u00b7 \u5df2\u6536\u5f55 <strong>${indexPayload.totalDays}</strong> \u5929 / <strong>${indexPayload.totalHours}</strong> \u65f6\u6bb5</span>
-      <span class="tl-meta-strip__compare">${escapeHtml(summaryCompare)}</span>
-    </div>
-
     <div class="tl-hour-strip-wrap" data-role="hour-strip-wrap">
       <button type="button" class="tl-scroll-arrow tl-scroll-arrow--left" data-action="scroll-hours-left" aria-label="\u5411\u5de6\u6eda\u52a8\u65f6\u6bb5">&lsaquo;</button>
       <div class="tl-hour-strip" role="tablist" aria-label="\u5c0f\u65f6\u65f6\u95f4\u8f74">${hourTabsHtml}</div>
       <button type="button" class="tl-scroll-arrow tl-scroll-arrow--right" data-action="scroll-hours-right" aria-label="\u5411\u53f3\u6eda\u52a8\u65f6\u6bb5">&rsaquo;</button>
+      <span class="tl-compare-badge" data-role="compare-badge" title="${escapeHtml(fullCompare)}">${escapeHtml(shortCompare)}</span>
     </div>
 
     <div class="tl-controls-bar" data-role="controls-bar">
@@ -735,4 +735,20 @@ hexo.extend.filter.register('after_post_render', function(data) {
   data.excerpt = DEFAULT_DESCRIPTION;
   data.description = DEFAULT_DESCRIPTION;
   return data;
+});
+
+hexo.extend.filter.register('after_render:html', function(str, data) {
+  const pagePath = normalizeSlash(data && data.path);
+  if (pagePath !== 'toplist/index.html' || !str || str.includes('data-tl-banner-stats')) {
+    return str;
+  }
+  const { days, indexPayload } = buildToplistData(hexo);
+  if (!days.length) return str;
+  const latestDay = days[0];
+  const updatedText = (latestDay.latestUpdatedAt || latestDay.dateKey).replace(/:\d{2}$/, '');
+  const statsHtml = `<div class="tl-banner-stats" data-tl-banner-stats="1"><span id="busuanzi_container_page_pv" class="tl-banner-views" style="display: none"><i class="iconfont icon-eye" aria-hidden="true"></i><span>\u9605\u8bfb <strong id="busuanzi_value_page_pv"></strong> \u6b21</span></span><span class="tl-banner-stats__sep tl-banner-views-sep" style="display: none">&middot;</span><span>\u66f4\u65b0 <strong>${escapeHtml(updatedText)}</strong></span><span class="tl-banner-stats__sep">&middot;</span><span><strong>${indexPayload.totalDays}</strong> \u5929 / <strong>${indexPayload.totalHours}</strong> \u65f6\u6bb5</span></div>`;
+  return str.replace(
+    /(<span id="subtitle">[\s\S]*?<\/span>\s*<\/div>)/,
+    `$1\n        ${statsHtml}`
+  );
 });

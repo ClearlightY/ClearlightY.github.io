@@ -511,19 +511,204 @@
   function syncPageHeader(nextDoc) {
     var curHeader = document.querySelector('header .header-inner');
     var nextHeader = nextDoc.querySelector('header .header-inner');
-    if (curHeader && nextHeader && nextHeader.getAttribute('style')) {
-      curHeader.setAttribute('style', nextHeader.getAttribute('style'));
+    if (curHeader && nextHeader) {
+      var nextHeaderStyle = nextHeader.getAttribute('style');
+      if (nextHeaderStyle) {
+        curHeader.setAttribute('style', nextHeaderStyle);
+      } else {
+        curHeader.removeAttribute('style');
+      }
     }
     var curBanner = document.getElementById('banner');
     var nextBanner = nextDoc.getElementById('banner');
-    if (curBanner && nextBanner && nextBanner.getAttribute('style')) {
-      curBanner.setAttribute('style', nextBanner.getAttribute('style'));
+    if (curBanner && nextBanner) {
+      var nextBannerStyle = nextBanner.getAttribute('style');
+      if (nextBannerStyle) {
+        curBanner.setAttribute('style', nextBannerStyle);
+      } else {
+        curBanner.removeAttribute('style');
+      }
+      // Replace full banner inner content (.full-bg-img) so post meta (date/wordcount/views),
+      // toplist banner views/stats, and home scroll-down-bar all transition cleanly with zero leftovers.
+      var curInner = curBanner.querySelector('.full-bg-img');
+      var nextInner = nextBanner.querySelector('.full-bg-img');
+      if (curInner && nextInner) {
+        curInner.parentNode.replaceChild(document.importNode(nextInner, true), curInner);
+        return;
+      }
     }
     var curSub = document.getElementById('subtitle');
     var nextSub = nextDoc.getElementById('subtitle');
     if (curSub && nextSub) {
       curSub.innerHTML = nextSub.innerHTML;
     }
+  }
+
+  var viewsReqSeq = 0;
+
+  function formatViewCount(n) {
+    var clean = String(n == null ? '' : n).replace(/,/g, '').trim();
+    var num = Number(clean);
+    if (!clean || !isFinite(num) || num < 0) return String(n == null ? '' : n);
+    return String(Math.round(num)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+
+  function applyViewCounts(data) {
+    if (!data) return;
+    if (data.page_pv != null && String(data.page_pv).trim() !== '') {
+      var pageVal = document.getElementById('busuanzi_value_page_pv');
+      var pageCtn = document.getElementById('busuanzi_container_page_pv');
+      if (pageVal) pageVal.textContent = formatViewCount(data.page_pv);
+      if (pageCtn) {
+        pageCtn.style.display = pageCtn.classList.contains('tl-banner-views') ? 'inline-flex' : 'inline';
+      }
+      var seps = document.querySelectorAll('.tl-banner-views-sep');
+      for (var i = 0; i < seps.length; i++) {
+        seps[i].style.display = 'inline';
+      }
+    }
+    if (data.site_pv != null && String(data.site_pv).trim() !== '') {
+      var spvVal = document.getElementById('busuanzi_value_site_pv');
+      var spvCtn = document.getElementById('busuanzi_container_site_pv');
+      if (spvVal) spvVal.textContent = formatViewCount(data.site_pv);
+      if (spvCtn) spvCtn.style.display = 'inline';
+    }
+    if (data.site_uv != null && String(data.site_uv).trim() !== '') {
+      var suvVal = document.getElementById('busuanzi_value_site_uv');
+      var suvCtn = document.getElementById('busuanzi_container_site_uv');
+      if (suvVal) suvVal.textContent = formatViewCount(data.site_uv);
+      if (suvCtn) suvCtn.style.display = 'inline';
+    }
+  }
+
+  function fetchBusuanziJsonp(seq) {
+    return new Promise(function(resolve, reject) {
+      var cbName = '__siteBszCb_' + seq + '_' + Math.floor(Math.random() * 1000000);
+      var scriptEl = document.createElement('script');
+      var settled = false;
+      var timer = setTimeout(function() {
+        cleanup();
+        reject(new Error('busuanzi timeout'));
+      }, 3500);
+
+      function cleanup() {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try { delete window[cbName]; } catch (e) { window[cbName] = undefined; }
+        if (scriptEl.parentNode) scriptEl.parentNode.removeChild(scriptEl);
+      }
+
+      window[cbName] = function(payload) {
+        cleanup();
+        if (payload && typeof payload === 'object') {
+          resolve(payload);
+        } else {
+          reject(new Error('busuanzi invalid payload'));
+        }
+      };
+
+      scriptEl.type = 'text/javascript';
+      scriptEl.async = true;
+      scriptEl.referrerPolicy = 'no-referrer-when-downgrade';
+      scriptEl.src = 'https://busuanzi.ibruce.info/busuanzi?jsonpCallback=' + cbName;
+      scriptEl.onerror = function() {
+        cleanup();
+        reject(new Error('busuanzi blocked or failed'));
+      };
+      (document.head || document.documentElement).appendChild(scriptEl);
+    });
+  }
+
+  function fetchLeanCloudViewsFallback() {
+    var cfg = window.CONFIG && window.CONFIG.web_analytics && window.CONFIG.web_analytics.leancloud;
+    if (!cfg || !cfg.app_id || !cfg.app_key || !cfg.server_url) {
+      return Promise.reject(new Error('leancloud not configured'));
+    }
+    var base = String(cfg.server_url).replace(/\/+$/, '') + '/1.1';
+    var headers = {
+      'X-LC-Id': cfg.app_id,
+      'X-LC-Key': cfg.app_key,
+      'Content-Type': 'application/json'
+    };
+    var target = decodeURI(window.location.pathname.replace(/\/*(index\.html)?$/, '/'));
+    var isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    var allowIncr = !!(window.CONFIG.web_analytics.enable && !(window.Fluid && window.Fluid.ctx && window.Fluid.ctx.dnt) && !isLocal);
+
+    return window.fetch(base + '/classes/Counter?where=' + encodeURIComponent(JSON.stringify({ target: target })), {
+      method: 'GET',
+      headers: headers
+    }).then(function(r) {
+      if (!r.ok) throw new Error('LC HTTP ' + r.status);
+      return r.json();
+    }).then(function(res) {
+      var rec = res && res.results && res.results[0];
+      if (rec) {
+        var nextTime = (Number(rec.time) || 0) + (allowIncr ? 1 : 0);
+        if (allowIncr && rec.objectId) {
+          window.fetch(base + '/classes/Counter/' + encodeURIComponent(rec.objectId), {
+            method: 'PUT',
+            headers: headers,
+            body: JSON.stringify({ time: { __op: 'Increment', amount: 1 } })
+          }).catch(function() {});
+        }
+        return { page_pv: nextTime };
+      }
+      if (allowIncr) {
+        return window.fetch(base + '/classes/Counter', {
+          method: 'POST',
+          headers: headers,
+          body: JSON.stringify({ target: target, time: 1 })
+        }).then(function() { return { page_pv: 1 }; }).catch(function() { return { page_pv: 1 }; });
+      }
+      return { page_pv: 1 };
+    });
+  }
+
+  function refreshPageViews() {
+    var hasAny = document.getElementById('busuanzi_container_page_pv') ||
+      document.getElementById('busuanzi_container_site_pv') ||
+      document.getElementById('busuanzi_container_site_uv');
+    if (!hasAny) return;
+    var seq = ++viewsReqSeq;
+    fetchBusuanziJsonp(seq).then(function(payload) {
+      if (seq !== viewsReqSeq) return;
+      applyViewCounts(payload);
+    }).catch(function() {
+      if (seq !== viewsReqSeq) return;
+      if (!document.getElementById('busuanzi_container_page_pv')) return;
+      fetchLeanCloudViewsFallback().then(function(payload) {
+        if (seq !== viewsReqSeq) return;
+        applyViewCounts(payload);
+      }).catch(function() {});
+    });
+  }
+
+  function ensureInitialPageViews() {
+    var checks = 0;
+    function poll() {
+      checks += 1;
+      var pageCtn = document.getElementById('busuanzi_container_page_pv');
+      var pageVal = document.getElementById('busuanzi_value_page_pv');
+      if (pageCtn && pageVal) {
+        var raw = String(pageVal.textContent || '').trim();
+        var visible = pageCtn.style.display && pageCtn.style.display !== 'none';
+        if (visible && raw) {
+          applyViewCounts({
+            page_pv: raw,
+            site_pv: (document.getElementById('busuanzi_value_site_pv') || {}).textContent,
+            site_uv: (document.getElementById('busuanzi_value_site_uv') || {}).textContent
+          });
+          return;
+        }
+        if (checks >= 7) {
+          refreshPageViews();
+          return;
+        }
+        setTimeout(poll, 350);
+      }
+    }
+    setTimeout(poll, 350);
   }
 
   function syncPageScripts(nextDoc) {
@@ -583,9 +768,10 @@
         }
       }
       if (typeof window.Fluid.boot.refresh === 'function') {
-        window.Fluid.boot.refresh();
+        try { window.Fluid.boot.refresh(); } catch (e) {}
       }
     }
+    refreshPageViews();
     document.dispatchEvent(new CustomEvent('site:page-loaded', {
       detail: {
         url: window.location.href
@@ -619,6 +805,9 @@
       }
 
       return syncPageAssets(nextDoc).then(function() {
+        if (window.tocbot && typeof window.tocbot.destroy === 'function') {
+          try { window.tocbot.destroy(); } catch (e) {}
+        }
         syncDocumentSettings(nextDoc);
         syncPageHeader(nextDoc);
       var persistentSearch = document.getElementById('modalSearch');
@@ -692,6 +881,7 @@
       syncPlaylistControls();
     });
     bindNavigation();
+    ensureInitialPageViews();
   }
 
   if (document.readyState === 'loading') {
