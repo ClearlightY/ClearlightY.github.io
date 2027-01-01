@@ -6,6 +6,8 @@ const DEFAULT_DESCRIPTION = '\u6309\u65e5\u671f\u4e0e\u5c0f\u65f6\u5f52\u6863\u7
 const DAY_DATA_DIR = 'toplist/day-data';
 const SEARCH_INDEX_DIR = 'toplist/search';
 const INDEX_ROUTE = 'toplist/index.json';
+const RECENT_BUNDLE_ROUTE = 'toplist/recent-7d.json';
+const RECENT_BUNDLE_DAYS = 7;
 const MAX_BASELINE_GAP_HOURS = 4;
 
 let cachedToplistBuild = null;
@@ -527,6 +529,7 @@ function renderTopListPage(hexo) {
   const dayDataBase = rootPath(hexo, DAY_DATA_DIR);
   const searchBase = rootPath(hexo, SEARCH_INDEX_DIR);
   const indexUrl = rootPath(hexo, INDEX_ROUTE);
+  const recentBundleUrl = rootPath(hexo, RECENT_BUNDLE_ROUTE);
 
   if (items.length === 0 || days.length === 0) {
     return `
@@ -545,6 +548,7 @@ function renderTopListPage(hexo) {
     dayDataBase,
     searchBase,
     indexUrl,
+    recentBundleUrl,
     index: indexPayload,
     initialDay: latestDay.compactPayload
   };
@@ -569,6 +573,7 @@ function renderTopListPage(hexo) {
   return `
 <div class="toplist-app" data-toplist-render="v6" data-latest-date="${escapeHtml(latestDay.dateKey)}" data-day-base="${escapeHtml(dayDataBase)}" data-search-base="${escapeHtml(searchBase)}" data-index-url="${escapeHtml(indexUrl)}">
   <header class="tl-workspace-header">
+    <div class="tl-loading-bar" data-role="loading-bar" aria-hidden="true"></div>
     <div class="tl-top-row">
       <div class="tl-date-nav">
         <button type="button" class="tl-icon-btn" data-action="prev-day" aria-label="\u524d\u4e00\u5929" title="\u524d\u4e00\u5929 ( [ )">&lsaquo;</button>
@@ -688,6 +693,20 @@ hexo.extend.generator.register('toplist-assets-and-data', function() {
   routes.push({
     path: INDEX_ROUTE,
     data: JSON.stringify(indexPayload)
+  });
+
+  // Bundle the previous 7 days (days[1..7], since days[0] is embedded in HTML boot data)
+  // so 1 single background idle fetch makes switching across the entire recent week 0ms instant.
+  const recentDaysMap = {};
+  for (const day of days.slice(1, 1 + RECENT_BUNDLE_DAYS)) {
+    recentDaysMap[day.dateKey] = day.compactPayload;
+  }
+  routes.push({
+    path: RECENT_BUNDLE_ROUTE,
+    data: JSON.stringify({
+      v: 2,
+      days: recentDaysMap
+    })
   });
 
   for (const day of days) {

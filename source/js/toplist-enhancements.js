@@ -2,6 +2,7 @@
   'use strict';
 
   var PREFS_KEY = 'toplist_workspace_prefs_v1';
+  var DAY_CACHE_NAME = 'toplist-day-cache-v2';
   var MAX_BASELINE_GAP_HOURS = 4;
 
   var lifecycle = window.__toplistV6Lifecycle || (window.__toplistV6Lifecycle = {
@@ -16,8 +17,12 @@
     dayDataBase: '/toplist/day-data/',
     searchBase: '/toplist/search/',
     indexUrl: '/toplist/index.json',
+    recentBundleUrl: '/toplist/recent-7d.json',
     index: null,
+    indexByDate: {},
     dayCache: {},
+    inFlightDays: {},
+    recentBundleLoaded: false,
     searchCache: {},
     currentDate: '',
     currentHour: '',
@@ -31,6 +36,9 @@
     compareRightDate: '',
     compareRightHour: '',
     prefs: { watchlist: [], mutelist: [] },
+    prefsVersion: 0,
+    requestSeq: 0,
+    loadingTimer: null,
     activeOverlay: null,
     lastFocus: null,
     flashTitle: ''
@@ -120,6 +128,7 @@
   }
 
   function savePrefs() {
+    appState.prefsVersion += 1;
     try {
       window.localStorage.setItem(PREFS_KEY, JSON.stringify(appState.prefs));
     } catch (err) {}
@@ -232,23 +241,150 @@
     };
   }
 
+  function canUseCacheStorage() {
+    return typeof window !== 'undefined' && 'caches' in window && typeof window.caches.open === 'function';
+  }
+
+  function buildDayCacheUrl(dateStr) {
+    var base = String(appState.dayDataBase || '/toplist/day-data/').replace(/\/?$/, '/');
+    var meta = appState.indexByDate[dateStr];
+    var ver = meta ? ('?v=2&c=' + (meta.c || 0) + '&u=' + encodeURIComponent(meta.u || '')) : '?v=2';
+    return base + 'toplist-day-' + encodeURIComponent(dateStr) + '.json' + ver;
+  }
+
+  function isPersistableDay(dateStr) {
+    var latestDate = appState.index && appState.index.days && appState.index.days[0] ? appState.index.days[0].d : '';
+    return !!(dateStr && latestDate && dateStr < latestDate);
+  }
+
+  function readDayFromCacheStorage(dateStr) {
+    if (!canUseCacheStorage() || !isPersistableDay(dateStr)) {
+      return Promise.resolve(null);
+    }
+    var cacheKey = buildDayCacheUrl(dateStr);
+    return window.caches.open(DAY_CACHE_NAME)
+      .then(function(cache) { return cache.match(cacheKey); })
+      .then(function(res) { return res ? res.json() : null; })
+      .then(function(raw) { return normalizeDayPayload(raw); })
+      .catch(function() { return null; });
+  }
+
+  function writeDayToCacheStorage(dateStr, normPayload) {
+    if (!canUseCacheStorage() || !isPersistableDay(dateStr) || !normPayload) {
+      return Promise.resolve();
+    }
+    var cacheKey = buildDayCacheUrl(dateStr);
+    return window.caches.open(DAY_CACHE_NAME)
+      .then(function(cache) {
+        var res = new Response(JSON.stringify(normPayload), {
+          headers: { 'Content-Type': 'application/json; charset=utf-8' }
+        });
+        return cache.put(cacheKey, res);
+      })
+      .catch(function() {});
+  }
+
   function fetchDay(dateStr) {
     if (!dateStr) return Promise.resolve(null);
     if (appState.dayCache[dateStr]) {
       return Promise.resolve(appState.dayCache[dateStr]);
     }
+    if (appState.inFlightDays[dateStr]) {
+      return appState.inFlightDays[dateStr];
+    }
+
     var base = String(appState.dayDataBase || '/toplist/day-data/').replace(/\/?$/, '/');
-    var url = base + 'toplist-day-' + encodeURIComponent(dateStr) + '.json';
-    return fetch(url, { credentials: 'same-origin' })
-      .then(function(res) {
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        return res.json();
-      })
-      .then(function(raw) {
-        var norm = normalizeDayPayload(raw);
-        if (norm) appState.dayCache[dateStr] = norm;
-        return norm;
+    var url = isPersistableDay(dateStr)
+      ? buildDayCacheUrl(dateStr)
+      : (base + 'toplist-day-' + encodeURIComponent(dateStr) + '.json');
+
+    var promise = readDayFromCacheStorage(dateStr).then(function(cached) {
+      if (cached) {
+        appState.dayCache[dateStr] = cached;
+        return cached;
+      }
+      return fetch(url, { credentials: 'same-origin' })
+        .then(function(res) {
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return res.json();
+        })
+        .then(function(raw) {
+          var norm = normalizeDayPayload(raw);
+          if (norm) {
+            appState.dayCache[dateStr] = norm;
+            writeDayToCacheStorage(dateStr, norm);
+          }
+          return norm;
+        });
+    }).finally(function() {
+      delete appState.inFlightDays[dateStr];
+    });
+
+    appState.inFlightDays[dateStr] = promise;
+    return promise;
+  }
+
+  function prefetchDay(dateStr) {
+    if (!dateStr || appState.dayCache[dateStr] || appState.inFlightDays[dateStr]) return;
+    if (appState.indexByDate && !appState.indexByDate[dateStr]) return;
+    fetchDay(dateStr).catch(function() {});
+  }
+
+  function prefetchRecentBundle() {
+    if (appState.recentBundleLoaded || !appState.recentBundleUrl || !appState.index || !appState.index.days) {
+      return;
+    }
+    appState.recentBundleLoaded = true;
+    var recentTargets = appState.index.days.slice(1, 8).map(function(d) { return d.d; });
+    if (!recentTargets.length) return;
+
+    // First hydrate any already-persisted recent days from local Cache Storage (0 network cost!)
+    Promise.all(recentTargets.map(function(dt) {
+      if (appState.dayCache[dt]) return Promise.resolve(true);
+      return readDayFromCacheStorage(dt).then(function(cached) {
+        if (cached) {
+          appState.dayCache[dt] = cached;
+          return true;
+        }
+        return false;
       });
+    })).then(function(results) {
+      var missingAny = results.some(function(ok) { return !ok; });
+      if (!missingAny) return;
+
+      var sigParts = recentTargets.map(function(dt) {
+        var meta = appState.indexByDate[dt];
+        return (meta ? (meta.c || 0) : 0);
+      });
+      var bundleUrl = appState.recentBundleUrl + (appState.recentBundleUrl.indexOf('?') === -1 ? '?' : '&') +
+        'v=' + encodeURIComponent(recentTargets[0] + '_' + sigParts.join('.'));
+
+      return fetch(bundleUrl, { credentials: 'same-origin' })
+        .then(function(res) { return res.ok ? res.json() : null; })
+        .then(function(bundle) {
+          if (!bundle || !bundle.days) return;
+          Object.keys(bundle.days).forEach(function(dt) {
+            var norm = normalizeDayPayload(bundle.days[dt]);
+            if (norm) {
+              appState.dayCache[dt] = norm;
+              writeDayToCacheStorage(dt, norm);
+            }
+          });
+        })
+        .catch(function() {});
+    });
+  }
+
+  function scheduleIdlePrefetch() {
+    var run = function() {
+      if (!appState.root) return;
+      prefetchRecentBundle();
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(run, { timeout: 1200 });
+    } else {
+      setTimeout(run, 400);
+    }
   }
 
   function fetchSearchMonth(monthKey) {
@@ -270,6 +406,10 @@
 
   function computeHourSnapshot(dayData, hourLabel) {
     if (!dayData || !dayData.hours || !dayData.hours.length) return null;
+    var cacheKey = (hourLabel || '') + '|' + appState.prefsVersion;
+    if (dayData._snapCache && dayData._snapCache[cacheKey]) {
+      return dayData._snapCache[cacheKey];
+    }
     var idx = 0;
     for (var i = 0; i < dayData.hours.length; i++) {
       if (dayData.hours[i].h === hourLabel) {
@@ -407,7 +547,7 @@
           ? '\u5bf9\u6bd4\u6628\u65e5 ' + compareFrom
           : '\u5bf9\u6bd4 ' + compareFrom + '\uff08\u95f4\u9694 ' + gapHours + ' \u5c0f\u65f6\uff09'));
 
-    return {
+    var snapResult = {
       date: dayData.d,
       hourIndex: idx,
       hour: curr.h,
@@ -423,65 +563,101 @@
       entries: entries,
       dropped: dropped
     };
+    if (!dayData._snapCache) dayData._snapCache = {};
+    dayData._snapCache[cacheKey] = snapResult;
+    return snapResult;
   }
 
   function computeDailyDigest(dayData) {
     if (!dayData || !dayData.hours || !dayData.hours.length) return null;
+    if (dayData._digestCache) return dayData._digestCache;
     var chronoHours = dayData.hours.slice().reverse();
     var topicMap = {};
     var hourlyActivity = [];
     var risers = [];
+    var prevRankMap = null;
+    var prevHourIdx = null;
+
+    if (dayData.prev && dayData.prev.e) {
+      var pIdx = toUtcHourIndex(dayData.prev.d, dayData.prev.h);
+      if (pIdx !== null) {
+        prevHourIdx = pIdx;
+        prevRankMap = {};
+        for (var pr = 0; pr < dayData.prev.e.length; pr++) {
+          var pt = dayData.prev.e[pr][0];
+          if (!prevRankMap[pt]) prevRankMap[pt] = pr + 1;
+        }
+      }
+    }
 
     for (var h = 0; h < chronoHours.length; h++) {
       var hr = chronoHours[h];
-      var snap = computeHourSnapshot(dayData, hr.h);
+      var curHourIdx = toUtcHourIndex(dayData.d, hr.h);
+      var hasBase = prevRankMap && prevHourIdx !== null && curHourIdx !== null && (curHourIdx - prevHourIdx) > 0 && (curHourIdx - prevHourIdx) <= MAX_BASELINE_GAP_HOURS;
       var totalHeat = 0;
       var maxHeat = 0;
+      var newCount = 0;
       var topTitle = hr.e.length ? hr.e[0][0] : '';
+      var currRankMap = {};
 
-      for (var i = 0; i < snap.entries.length; i++) {
-        var e = snap.entries[i];
-        totalHeat += e.heat;
-        if (e.heat > maxHeat) maxHeat = e.heat;
+      for (var i = 0; i < hr.e.length; i++) {
+        var row = hr.e[i];
+        var title = row[0] || '';
+        var heat = Number(row[1]) || 0;
+        var rank = i + 1;
+        if (!currRankMap[title]) currRankMap[title] = rank;
+        totalHeat += heat;
+        if (heat > maxHeat) maxHeat = heat;
 
-        var rec = topicMap[e.title];
+        var rec = topicMap[title];
         if (!rec) {
           rec = {
-            title: e.title,
-            url: e.url,
+            title: title,
             hoursCount: 0,
             rankSum: 0,
-            bestRank: e.rank,
-            maxHeat: e.heat,
+            bestRank: rank,
+            maxHeat: heat,
             peakHour: hr.h,
             firstHour: hr.h,
             lastHour: hr.h,
             ranks: []
           };
-          topicMap[e.title] = rec;
+          topicMap[title] = rec;
         }
         rec.hoursCount += 1;
-        rec.rankSum += e.rank;
-        if (e.rank < rec.bestRank) rec.bestRank = e.rank;
-        if (e.heat > rec.maxHeat) {
-          rec.maxHeat = e.heat;
+        rec.rankSum += rank;
+        if (rank < rec.bestRank) rec.bestRank = rank;
+        if (heat > rec.maxHeat) {
+          rec.maxHeat = heat;
           rec.peakHour = hr.h;
         }
         rec.lastHour = hr.h;
-        rec.ranks.push({ h: hr.h, r: e.rank, heat: e.heat });
+        rec.ranks.push({ h: hr.h, r: rank, heat: heat });
 
-        if (e.direction === 'up' && e.delta >= 5) {
-          risers.push({ title: e.title, hour: hr.h, rank: e.rank, delta: e.delta, type: 'climb', score: e.delta * 2 + (51 - e.rank) });
-        } else if (e.direction === 'new' && e.rank <= 8) {
-          risers.push({ title: e.title, hour: hr.h, rank: e.rank, delta: null, type: 'debut', score: (12 - e.rank) * 6 });
+        if (hasBase) {
+          var prevRank = prevRankMap[title];
+          if (!prevRank) {
+            newCount += 1;
+            if (rank <= 8) {
+              risers.push({ title: title, hour: hr.h, rank: rank, delta: null, type: 'debut', score: (12 - rank) * 6 });
+            }
+          } else {
+            var delta = prevRank - rank;
+            if (delta >= 5) {
+              risers.push({ title: title, hour: hr.h, rank: rank, delta: delta, type: 'climb', score: delta * 2 + (51 - rank) });
+            }
+          }
         }
       }
+
+      prevRankMap = currRankMap;
+      prevHourIdx = curHourIdx;
 
       hourlyActivity.push({
         hour: hr.h,
         totalHeat: totalHeat,
         maxHeat: maxHeat,
-        newCount: snap.stats.new,
+        newCount: newCount,
         topTitle: topTitle
       });
     }
@@ -502,7 +678,6 @@
       return b.maxHeat - a.maxHeat;
     }).slice(0, 10);
 
-    // Deduplicate risers keeping strongest surge per title
     var riserBest = {};
     for (var rIdx = 0; rIdx < risers.length; rIdx++) {
       var item = risers[rIdx];
@@ -516,7 +691,7 @@
 
     var busiestHour = hourlyActivity.slice().sort(function(a, b) { return b.totalHeat - a.totalHeat; })[0] || null;
 
-    return {
+    dayData._digestCache = {
       date: dayData.d,
       hourCount: chronoHours.length,
       uniqueCount: allTopics.length,
@@ -527,6 +702,7 @@
       topPeakHeat: topPeakHeat,
       topRisers: topRisers
     };
+    return dayData._digestCache;
   }
 
   function computeTopicTrajectory(dayData, title) {
@@ -1296,15 +1472,60 @@
     syncUrlState();
   }
 
+  function clearLoadingTimer() {
+    if (appState.loadingTimer) {
+      clearTimeout(appState.loadingTimer);
+      appState.loadingTimer = null;
+    }
+  }
+
+  function setLoadingState(loading) {
+    if (!appState.root) return;
+    if (!loading) clearLoadingTimer();
+    var bar = appState.root.querySelector('[data-role="loading-bar"]');
+    var body = appState.root.querySelector('[data-role="workspace-body"]');
+    if (bar) bar.classList.toggle('is-active', !!loading);
+    if (body) body.classList.toggle('is-loading', !!loading);
+  }
+
+  function getAdjacentDate(delta) {
+    var days = appState.index ? appState.index.days : [];
+    var idx = days.findIndex(function(d) { return d.d === appState.currentDate; });
+    var next = idx + delta;
+    return (idx >= 0 && next >= 0 && next < days.length) ? days[next].d : '';
+  }
+
   function selectDate(dateStr, preferredHour) {
     if (!dateStr) return Promise.resolve();
-    var body = appState.root.querySelector('[data-role="workspace-body"]');
-    if (!appState.dayCache[dateStr] && body) {
-      body.innerHTML = '<div class="tl-empty-state">\u6b63\u5728\u52a0\u8f7d ' + esc(dateStr) + ' \u70ed\u641c\u6570\u636e...</div>';
+    var seq = ++appState.requestSeq;
+    clearLoadingTimer();
+
+    // Immediate visual highlight for zero-lag tactile feedback
+    if (appState.root) {
+      var pills = appState.root.querySelectorAll('.tl-day-pill');
+      for (var i = 0; i < pills.length; i++) {
+        pills[i].classList.toggle('is-active', pills[i].getAttribute('data-date') === dateStr);
+      }
+      var dateLbl = appState.root.querySelector('.tl-date-trigger__label');
+      if (dateLbl) dateLbl.textContent = dateStr;
     }
+
+    var isHotHit = !!appState.dayCache[dateStr];
+    if (isHotHit) {
+      setLoadingState(false);
+    } else {
+      // Delay dimming/bar by 60ms so fast Cache Storage hits (~2-5ms) never flicker
+      appState.loadingTimer = setTimeout(function() {
+        if (seq === appState.requestSeq) setLoadingState(true);
+      }, 60);
+    }
+
     return fetchDay(dateStr).then(function(dayData) {
+      if (seq !== appState.requestSeq) return;
+      setLoadingState(false);
       if (!dayData) {
-        if (body) body.innerHTML = '<div class="tl-empty-state">\u52a0\u8f7d ' + esc(dateStr) + ' \u5931\u8d25\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5</div>';
+        var body = appState.root && appState.root.querySelector('[data-role="workspace-body"]');
+        if (body) body.innerHTML = '<div class="tl-empty-state">\u52a0\u8f7d ' + esc(dateStr) + ' \u5931\u8d25 <button type="button" class="tl-link-btn" data-action="pick-day" data-date="' + esc(dateStr) + '">\u91cd\u8bd5</button></div>';
         return;
       }
       appState.currentDate = dateStr;
@@ -1314,8 +1535,15 @@
       appState.compareRightDate = '';
       appState.compareRightHour = '';
       renderCurrent();
+
+      // Silently warm the next adjacent day (prev day in history) for effortless sequential browsing
+      var nextPrev = getAdjacentDate(1);
+      if (nextPrev) prefetchDay(nextPrev);
     }).catch(function() {
-      if (body) body.innerHTML = '<div class="tl-empty-state">\u52a0\u8f7d ' + esc(dateStr) + ' \u5931\u8d25\uff0c\u8bf7\u68c0\u67e5\u7f51\u7edc\u540e\u91cd\u8bd5</div>';
+      if (seq !== appState.requestSeq) return;
+      setLoadingState(false);
+      var body = appState.root && appState.root.querySelector('[data-role="workspace-body"]');
+      if (body) body.innerHTML = '<div class="tl-empty-state">\u52a0\u8f7d ' + esc(dateStr) + ' \u5931\u8d25\uff0c\u8bf7\u68c0\u67e5\u7f51\u7edc <button type="button" class="tl-link-btn" data-action="pick-day" data-date="' + esc(dateStr) + '">\u91cd\u8bd5</button></div>';
     });
   }
 
@@ -1442,14 +1670,22 @@
       }
     });
 
+    var calPrefetchTimer = null;
     modal.addEventListener('mouseover', function(e) {
       var cell = e.target.closest('[data-cal-pick]');
       if (!cell) return;
-      var info = dayByDate[cell.getAttribute('data-cal-pick')];
+      var targetDate = cell.getAttribute('data-cal-pick');
+      var info = dayByDate[targetDate];
       var preview = modal.querySelector('[data-cal-preview]');
       if (info && preview) {
         preview.textContent = info.d + ' \u00b7 ' + info.c + ' \u65f6\u6bb5 \u00b7 \u5f53\u65e5\u70ed\u70b9\uff1a' + (info.top || '--');
       }
+      clearTimeout(calPrefetchTimer);
+      calPrefetchTimer = setTimeout(function() { prefetchDay(targetDate); }, 80);
+    });
+    modal.addEventListener('pointerdown', function(e) {
+      var cell = e.target.closest('[data-cal-pick]');
+      if (cell) prefetchDay(cell.getAttribute('data-cal-pick'));
     });
 
     portal.appendChild(backdrop);
@@ -1681,6 +1917,19 @@
         appState.flashTitle = ttl;
         selectDate(dt, hr);
       }
+    });
+
+    var archPrefetchTimer = null;
+    modal.addEventListener('mouseover', function(e) {
+      var hitBtn = e.target.closest('[data-arch-jump-date]');
+      if (!hitBtn) return;
+      var dt = hitBtn.getAttribute('data-arch-jump-date');
+      clearTimeout(archPrefetchTimer);
+      archPrefetchTimer = setTimeout(function() { prefetchDay(dt); }, 80);
+    });
+    modal.addEventListener('pointerdown', function(e) {
+      var hitBtn = e.target.closest('[data-arch-jump-date]');
+      if (hitBtn) prefetchDay(hitBtn.getAttribute('data-arch-jump-date'));
     });
 
     var timer = null;
@@ -1970,6 +2219,7 @@
   }
 
   function cleanup() {
+    clearLoadingTimer();
     document.body.classList.remove('toplist-page-active');
     closeOverlay();
     closePopovers();
@@ -2051,6 +2301,32 @@
       }, { rootMargin: '-64px 0px 0px 0px', threshold: 0 });
       lifecycle.observer.observe(headerEl);
     }
+
+    // Hover & pointerdown intent prefetch on quick day pills and prev/next day arrows
+    var dayHoverTimer = null;
+    function resolvePrefetchTarget(el) {
+      if (!el) return '';
+      var pill = el.closest ? el.closest('.tl-day-pill[data-date]') : null;
+      if (pill) return pill.getAttribute('data-date') || '';
+      var navBtn = el.closest ? el.closest('[data-action="prev-day"], [data-action="next-day"]') : null;
+      if (navBtn && !navBtn.disabled) {
+        return getAdjacentDate(navBtn.getAttribute('data-action') === 'prev-day' ? 1 : -1);
+      }
+      return '';
+    }
+    on(root, 'mouseover', function(e) {
+      var targetDate = resolvePrefetchTarget(e.target);
+      if (!targetDate) return;
+      clearTimeout(dayHoverTimer);
+      dayHoverTimer = setTimeout(function() { prefetchDay(targetDate); }, 80);
+    });
+    on(root, 'mouseout', function(e) {
+      if (resolvePrefetchTarget(e.target)) clearTimeout(dayHoverTimer);
+    });
+    on(root, 'pointerdown', function(e) {
+      var targetDate = resolvePrefetchTarget(e.target);
+      if (targetDate) prefetchDay(targetDate);
+    });
 
     // Delegated click handler inside workspace
     on(root, 'click', function(e) {
@@ -2273,7 +2549,15 @@
     appState.dayDataBase = boot.dayDataBase || root.getAttribute('data-day-base') || '/toplist/day-data/';
     appState.searchBase = boot.searchBase || root.getAttribute('data-search-base') || '/toplist/search/';
     appState.indexUrl = boot.indexUrl || root.getAttribute('data-index-url') || '/toplist/index.json';
+    appState.recentBundleUrl = boot.recentBundleUrl || '/toplist/recent-7d.json';
+    appState.recentBundleLoaded = false;
     appState.index = boot.index;
+    appState.indexByDate = {};
+    if (boot.index && Array.isArray(boot.index.days)) {
+      for (var dIdx = 0; dIdx < boot.index.days.length; dIdx++) {
+        appState.indexByDate[boot.index.days[dIdx].d] = boot.index.days[dIdx];
+      }
+    }
 
     if (boot.initialDay && boot.initialDay.d) {
       appState.dayCache[boot.initialDay.d] = normalizeDayPayload(boot.initialDay);
@@ -2289,8 +2573,9 @@
         ? route.targetHour
         : dayObj.hours[0].h;
       renderCurrent();
+      scheduleIdlePrefetch();
     } else {
-      selectDate(route.targetDate, route.targetHour);
+      selectDate(route.targetDate, route.targetHour).then(scheduleIdlePrefetch);
     }
   }
 

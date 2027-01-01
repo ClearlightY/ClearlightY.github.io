@@ -229,6 +229,8 @@ html.tl-overlay-open .site-music-player {
 }
 
 .toplist-app .tl-workspace-header {
+  position: relative;
+  overflow: hidden;
   display: grid;
   gap: 0.65rem;
   margin-bottom: 0.95rem;
@@ -236,6 +238,38 @@ html.tl-overlay-open .site-music-player {
   border-radius: 16px;
   background: var(--tl-bg-subtle);
   border: 1px solid var(--tl-border);
+}
+
+.toplist-app .tl-loading-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  opacity: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--tl-accent), var(--tl-new-fg), transparent);
+  background-size: 200% 100%;
+  transition: opacity 0.16s ease;
+}
+
+.toplist-app .tl-loading-bar.is-active {
+  opacity: 1;
+  animation: tl-loading-slide 1.1s linear infinite;
+}
+
+@keyframes tl-loading-slide {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+.toplist-app .tl-workspace-body {
+  transition: opacity 0.15s ease;
+}
+
+.toplist-app .tl-workspace-body.is-loading {
+  opacity: 0.56;
+  pointer-events: none;
 }
 
 .toplist-app .tl-top-row {
