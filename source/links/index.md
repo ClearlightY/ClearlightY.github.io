@@ -98,6 +98,15 @@ comment: 'valine'
                   <div class="info">XiYu博客</div>
                </div>
             </div>
+            <div class="card">
+               <img class="ava" src="https://3636.top/favicon.ico" onerror="this.onerror=null;this.src='/img/favicon.ico'" />
+               <div class="card-header">
+                  <div>
+                     <a href="https://3636.top">369导航</a>
+                  </div>
+                  <div class="info">综合网址导航，收录各类实用站点</div>
+               </div>
+            </div>
       </div>
    </div>
 </div>

@@ -593,6 +593,7 @@ function renderTopListPage(hexo) {
         <div class="tl-segmented" role="tablist" aria-label="\u89c6\u56fe\u6a21\u5f0f">
           <button type="button" class="tl-seg-btn is-active" role="tab" aria-selected="true" data-action="set-view" data-view="hourly">\u6309\u5c0f\u65f6</button>
           <button type="button" class="tl-seg-btn" role="tab" aria-selected="false" data-action="set-view" data-view="digest">\u5f53\u65e5\u7cbe\u534e</button>
+          <button type="button" class="tl-seg-btn" role="tab" aria-selected="false" data-action="set-view" data-view="monthly">\u6708\u5ea6\u603b\u89c8</button>
           <button type="button" class="tl-seg-btn tl-seg-btn--desktop" role="tab" aria-selected="false" data-action="set-view" data-view="compare">\u53cc\u680f\u5bf9\u6bd4</button>
         </div>
         <div class="tl-util-btns">
