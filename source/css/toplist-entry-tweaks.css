@@ -1,11 +1,6 @@
-.toplist-page .toplist-entry__content li {
-  align-items: flex-start;
-}
-
+/* Fine alignment tweaks kept lightweight and conflict-free */
 .toplist-page .toplist-entry__content li > a {
   display: block;
-  flex: 1 1 auto;
-  text-decoration: none;
 }
 
 .toplist-page .toplist-entry__content li > a:hover,
@@ -13,26 +8,8 @@
   text-decoration: none;
 }
 
-.toplist-page .toplist-entry__meta {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 0.4rem;
-  margin-left: auto;
-  padding-left: 0.5rem;
-}
-
-.toplist-page .toplist-entry__heat,
-.toplist-page .toplist-entry__trend {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 1.6rem;
-}
-
-@media (max-width: 767px) {
+@media (min-width: 768px) {
   .toplist-page .toplist-entry__meta {
-    margin-left: 0;
-    padding-left: 0;
+    padding-left: 0.45rem;
   }
 }

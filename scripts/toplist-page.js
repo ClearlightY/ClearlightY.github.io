@@ -2,8 +2,11 @@ const fs = require('fs');
 const path = require('path');
 
 const DEFAULT_SOURCE_DIR = path.join('source', 'toplist', 'data');
-const DEFAULT_DESCRIPTION = 'Weibo Top 50 by date and hour with lazy loading and rank change comparison.';
+const DEFAULT_DESCRIPTION = '\u6309\u65e5\u671f\u4e0e\u5c0f\u65f6\u5f52\u6863\u7684\u5fae\u535a\u70ed\u641c\u699c TOP50\uff0c\u652f\u6301\u8d8b\u52bf\u53d8\u5316\u5bf9\u6bd4\u3001\u5173\u952e\u8bcd\u7b5b\u9009\u4e0e\u5386\u53f2\u65e5\u671f\u56de\u6eaf\u3002';
 const DAY_DATA_DIR = 'toplist/day-data';
+const MAX_BASELINE_GAP_HOURS = 4;
+
+let cachedToplistBuild = null;
 
 function resolveSourceDir(hexo, sourceDir) {
   const dir = String(sourceDir || '').trim();
@@ -21,6 +24,14 @@ function extractDateHourFromFilename(filePath) {
   const m = base.match(/(\d{4})(\d{2})(\d{2})_(\d{2})/);
   if (!m) return { date: null, hour: null };
   return { date: `${m[1]}-${m[2]}-${m[3]}`, hour: m[4] };
+}
+
+function toUtcHourIndex(dateStr, hourStr) {
+  const m = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m || !/^\d{2}$/.test(String(hourStr || ''))) return null;
+  const hour = Number(hourStr);
+  if (!Number.isFinite(hour) || hour < 0 || hour > 23) return null;
+  return Math.floor(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), hour) / 3600000);
 }
 
 function escapeHtml(s) {
@@ -100,14 +111,28 @@ function buildTrendMap(previousEntries) {
   return map;
 }
 
-function trendMeta(rank, previousRank) {
+function trendMeta(rank, previousRank, baselineInfo) {
+  if (!baselineInfo || !baselineInfo.hasBaseline) {
+    return {
+      direction: 'none',
+      delta: null,
+      emphasis: 'default',
+      shortLabel: '',
+      longLabel: '\u6682\u65e0\u66f4\u8fd1\u57fa\u51c6\u65f6\u6bb5\u53ef\u5bf9\u6bd4'
+    };
+  }
+
+  const refText = baselineInfo.gapHours === 1 && !baselineInfo.crossDay
+    ? '\u8f83\u4e0a\u4e00\u5c0f\u65f6'
+    : `\u8f83 ${baselineInfo.compareFrom}`;
+
   if (!previousRank) {
     return {
       direction: 'new',
       delta: null,
       emphasis: 'new',
       shortLabel: 'NEW',
-      longLabel: '\u65b0\u4e0a\u699c'
+      longLabel: `${refText}\u65b0\u4e0a\u699c`
     };
   }
 
@@ -118,7 +143,7 @@ function trendMeta(rank, previousRank) {
       delta,
       emphasis: delta >= 5 ? 'rise' : 'default',
       shortLabel: `+${delta}`,
-      longLabel: `\u8f83\u4e0a\u4e00\u5c0f\u65f6\u4e0a\u5347 ${delta} \u4f4d`
+      longLabel: `${refText}\u4e0a\u5347 ${delta} \u4f4d`
     };
   }
   if (delta < 0) {
@@ -127,25 +152,30 @@ function trendMeta(rank, previousRank) {
       delta,
       emphasis: 'default',
       shortLabel: String(delta),
-      longLabel: `\u8f83\u4e0a\u4e00\u5c0f\u65f6\u4e0b\u964d ${Math.abs(delta)} \u4f4d`
+      longLabel: `${refText}\u4e0b\u964d ${Math.abs(delta)} \u4f4d`
     };
   }
   return {
     direction: 'same',
     delta: 0,
     emphasis: 'default',
-    shortLabel: '-',
-    longLabel: '\u4e0e\u4e0a\u4e00\u5c0f\u65f6\u6301\u5e73'
+    shortLabel: '\u2014',
+    longLabel: baselineInfo.gapHours === 1 && !baselineInfo.crossDay
+      ? '\u4e0e\u4e0a\u4e00\u5c0f\u65f6\u6301\u5e73'
+      : `\u4e0e ${baselineInfo.compareFrom} \u6301\u5e73`
   };
 }
 
-function buildTrendStats(entries) {
+function buildTrendStats(entries, hasBaseline) {
   const stats = { new: 0, up: 0, down: 0, same: 0 };
+  if (!hasBaseline) {
+    return stats;
+  }
   for (const entry of entries) {
     const direction = entry && entry.trend ? entry.trend.direction : 'same';
     if (Object.prototype.hasOwnProperty.call(stats, direction)) {
       stats[direction] += 1;
-    } else {
+    } else if (direction !== 'none') {
       stats.same += 1;
     }
   }
@@ -157,16 +187,24 @@ function formatHeat(heat) {
   return String(heat).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
+function formatTrendDisplay(trend) {
+  if (!trend || !trend.direction || trend.direction === 'none') return '';
+  if (trend.direction === 'up') return `\u25b2 ${trend.shortLabel}`;
+  if (trend.direction === 'down') return `\u25bc ${trend.shortLabel}`;
+  return trend.shortLabel || '\u2014';
+}
+
 function renderEntryList(entries) {
   const itemsHtml = entries.map(entry => {
     const heatHtml = entry.heat
       ? `<span class="toplist-entry__heat" title="\u70ed\u5ea6">${escapeHtml(formatHeat(entry.heat))}</span>`
       : '';
-    const trendHtml = entry.trend
-      ? `<span class="toplist-entry__trend toplist-entry__trend--${entry.trend.direction}" title="${escapeHtml(entry.trend.longLabel)}" aria-label="${escapeHtml(entry.trend.longLabel)}">${escapeHtml(entry.trend.shortLabel)}</span>`
+    const hasTrend = entry.trend && entry.trend.direction && entry.trend.direction !== 'none';
+    const trendHtml = hasTrend
+      ? `<span class="toplist-entry__trend toplist-entry__trend--${entry.trend.direction}" title="${escapeHtml(entry.trend.longLabel)}" aria-label="${escapeHtml(entry.trend.longLabel)}">${escapeHtml(formatTrendDisplay(entry.trend))}</span>`
       : '';
-    const trendDirection = entry.trend && entry.trend.direction ? entry.trend.direction : 'same';
-    const emphasis = entry.trend && entry.trend.emphasis ? entry.trend.emphasis : 'default';
+    const trendDirection = hasTrend ? entry.trend.direction : 'none';
+    const emphasis = hasTrend && entry.trend.emphasis ? entry.trend.emphasis : 'default';
 
     return `<li data-rank="${escapeHtml(entry.rank)}" data-trend="${escapeHtml(trendDirection)}" data-emphasis="${escapeHtml(emphasis)}"><a target="_blank" rel="noopener" href="${escapeHtml(entry.url)}">${escapeHtml(entry.title)}</a><span class="toplist-entry__meta">${trendHtml}${heatHtml}</span></li>`;
   }).join('\n');
@@ -221,6 +259,36 @@ function loadHotFiles(sourceDir) {
     });
 }
 
+function attachChronologicalBaselines(items) {
+  for (let i = 0; i < items.length; i++) {
+    const current = items[i];
+    const prev = items[i + 1] || null;
+    if (!prev) {
+      current.baseline = { hasBaseline: false, prevItem: null, gapHours: null, crossDay: false, compareFrom: '' };
+      continue;
+    }
+    const currIdx = toUtcHourIndex(current.date, current.hour);
+    const prevIdx = toUtcHourIndex(prev.date, prev.hour);
+    const gapHours = currIdx !== null && prevIdx !== null ? currIdx - prevIdx : null;
+    const valid = gapHours !== null && gapHours > 0 && gapHours <= MAX_BASELINE_GAP_HOURS;
+    if (!valid) {
+      current.baseline = { hasBaseline: false, prevItem: null, gapHours, crossDay: prev.date !== current.date, compareFrom: '' };
+      continue;
+    }
+    const crossDay = prev.date !== current.date;
+    const prevHourLabel = prev.hour ? `${prev.hour}:00` : '--';
+    const compareFrom = crossDay ? `${prev.date.slice(5)} ${prevHourLabel}` : prevHourLabel;
+    current.baseline = {
+      hasBaseline: true,
+      prevItem: prev,
+      gapHours,
+      crossDay,
+      compareFrom
+    };
+  }
+  return items;
+}
+
 function groupByDate(items) {
   const groups = {};
   for (const item of items) {
@@ -237,11 +305,12 @@ function groupByDate(items) {
 
 function buildPayloadForDay(dayItems, dayId) {
   return dayItems.map((item, index) => {
-    const previousEntries = dayItems[index + 1] ? dayItems[index + 1].entries : [];
-    const previousMap = buildTrendMap(previousEntries);
+    const baseline = item.baseline || { hasBaseline: false, prevItem: null, gapHours: null, crossDay: false, compareFrom: '' };
+    const previousEntries = baseline.hasBaseline && baseline.prevItem ? baseline.prevItem.entries : [];
+    const previousMap = baseline.hasBaseline ? buildTrendMap(previousEntries) : new Map();
     const entries = item.entries.map(entry => ({
       ...entry,
-      trend: trendMeta(entry.rank, previousMap.get(canonicalKey(entry)))
+      trend: trendMeta(entry.rank, previousMap.get(canonicalKey(entry)), baseline)
     }));
 
     return {
@@ -249,61 +318,15 @@ function buildPayloadForDay(dayItems, dayId) {
       hourLabel: item.hour ? `${item.hour}:00` : '--',
       updatedAt: item.updatedAt || '',
       total: String(entries.length),
-      isEarliest: index === dayItems.length - 1,
-      stats: buildTrendStats(entries),
+      isEarliest: !baseline.hasBaseline,
+      hasBaseline: baseline.hasBaseline,
+      compareFrom: baseline.compareFrom || '',
+      compareGapHours: baseline.gapHours,
+      compareCrossDay: !!baseline.crossDay,
+      stats: buildTrendStats(entries, baseline.hasBaseline),
       entries
     };
   });
-}
-
-function renderStatsBar(stats) {
-  const safeStats = stats || { new: 0, up: 0, down: 0, same: 0 };
-  return `<div class="toplist-hour-panel__stats" aria-label="\u53d8\u5316\u7edf\u8ba1"><button type="button" class="toplist-stat toplist-stat--new" data-filter="new" aria-pressed="false">NEW ${safeStats.new}</button><button type="button" class="toplist-stat toplist-stat--up" data-filter="up" aria-pressed="false">\u4e0a\u5347 ${safeStats.up}</button><button type="button" class="toplist-stat toplist-stat--down" data-filter="down" aria-pressed="false">\u4e0b\u964d ${safeStats.down}</button><button type="button" class="toplist-stat toplist-stat--same" data-filter="same" aria-pressed="false">\u6301\u5e73 ${safeStats.same}</button></div>`;
-}
-
-function renderFilterToolbar() {
-  return `<div class="toplist-filter" data-filter-mode="all" data-filter-search="">
-    <div class="toplist-filter__chips" role="toolbar" aria-label="\u699c\u5355\u7b5b\u9009">
-      <button type="button" class="toplist-filter__chip is-active" data-filter="all" aria-pressed="true">\u5168\u90e8</button>
-      <button type="button" class="toplist-filter__chip" data-filter="changes" aria-pressed="false">\u53ea\u770b\u53d8\u5316</button>
-      <button type="button" class="toplist-filter__chip" data-filter="top10" aria-pressed="false">Top10</button>
-      <button type="button" class="toplist-filter__clear" hidden disabled>\u6e05\u9664\u7b5b\u9009</button>
-      <button type="button" class="toplist-filter__search-toggle" aria-label="\u6253\u5f00\u641c\u7d22" aria-expanded="false"><span aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M10.5 4a6.5 6.5 0 1 1 0 13a6.5 6.5 0 0 1 0-13Zm0-1.5a8 8 0 1 0 4.95 14.28l4.13 4.14a.75.75 0 1 0 1.06-1.06l-4.14-4.13A8 8 0 0 0 10.5 2.5Z" fill="currentColor"/></svg></span></button>
-    </div>
-    <div class="toplist-filter__search-inline" hidden>
-      <input type="search" class="toplist-filter__input" placeholder="\u641c\u7d22\u5173\u952e\u8bcd" inputmode="search" autocomplete="off" spellcheck="false" aria-label="\u641c\u7d22\u5f53\u524d\u699c\u5355\u5173\u952e\u8bcd">
-    </div>
-  </div>
-  <p class="toplist-filter__empty" hidden>\u5f53\u524d\u7b5b\u9009\u4e0b\u6682\u65e0\u7ed3\u679c</p>`;
-}
-
-function renderHoursBlock(payload, isInitialVisible) {
-  const navHtml = payload.map((item, index) => {
-    const btnId = `${item.panelId}-tab`;
-    const active = index === 0;
-    const titleAttr = item.updatedAt ? ` title="${escapeHtml(item.updatedAt)}"` : '';
-    return `<button type="button" id="${btnId}" role="tab" tabindex="${active ? '0' : '-1'}" class="toplist-hour-btn${active ? ' is-active' : ''}" data-target="${item.panelId}" data-idx="${index}" aria-controls="${item.panelId}" aria-selected="${active ? 'true' : 'false'}"${titleAttr}>${escapeHtml(item.hourLabel)}</button>`;
-  }).join('\n');
-
-  const panelsHtml = payload.map((item, index) => {
-    const active = index === 0;
-    const metaRight = `${item.updatedAt ? `<span class="toplist-hour-panel__updated">${escapeHtml(item.updatedAt)}</span>` : ''}<div class="toplist-hour-panel__meta-info"><span class="toplist-hour-panel__state" aria-live="polite"></span><span class="toplist-hour-panel__count" aria-live="polite"></span></div>`;
-    const summaryText = index === payload.length - 1
-      ? `\u5171 ${item.total} \u6761\uff0c\u6682\u65e0\u66f4\u65e9\u5c0f\u65f6\u53ef\u5bf9\u6bd4`
-      : `\u5171 ${item.total} \u6761\uff0c\u542b\u76f8\u5bf9\u4e0a\u4e00\u5c0f\u65f6\u53d8\u5316`;
-    return `<section class="toplist-hour-panel"${active ? '' : ' hidden'} id="${item.panelId}" role="tabpanel" aria-labelledby="${item.panelId}-tab" aria-hidden="${active ? 'false' : 'true'}" data-idx="${index}"><div class="toplist-hour-panel__meta"><span class="toplist-hour-panel__time">${escapeHtml(item.hourLabel)}</span>${metaRight}</div><p class="toplist-hour-panel__summary">${escapeHtml(summaryText)}</p>${renderStatsBar(item.stats)}${renderFilterToolbar()}<div class="toplist-entry"><div class="toplist-entry__content">${renderEntryList(item.entries)}</div></div></section>`;
-  }).join('\n');
-
-  return `
-<div class="toplist-hours${isInitialVisible ? '' : ' is-lazy'}">
-  <div class="toplist-hours__nav" role="tablist" aria-label="\u5c0f\u65f6\u9009\u62e9">
-    ${navHtml}
-  </div>
-  <div class="toplist-hours__panels" data-cols="1">
-    ${panelsHtml}
-  </div>
-</div>
-  `.trim();
 }
 
 function dayDataRoute(dayId) {
@@ -311,9 +334,12 @@ function dayDataRoute(dayId) {
 }
 
 function buildToplistData(hexo) {
+  if (cachedToplistBuild) {
+    return cachedToplistBuild;
+  }
   const cfg = (hexo.config && hexo.config.toplist_page) || {};
   const sourceDir = resolveSourceDir(hexo, cfg.source_dir);
-  const items = loadHotFiles(sourceDir);
+  const items = attachChronologicalBaselines(loadHotFiles(sourceDir));
   const days = groupByDate(items).map(({ dateKey, dayItems }, index) => {
     const dayId = `toplist-day-${toIdPart(dateKey) || `d${index}`}`;
     const payload = buildPayloadForDay(dayItems, dayId);
@@ -327,7 +353,8 @@ function buildToplistData(hexo) {
     };
   });
 
-  return { cfg, items, days, sourceDir };
+  cachedToplistBuild = { cfg, items, days, sourceDir };
+  return cachedToplistBuild;
 }
 
 function rootPath(hexo, routePath) {
@@ -342,7 +369,7 @@ function renderTopListPage(hexo) {
 
   if (items.length === 0) {
     return `
-<div class="markdown-body toplist-page" data-toplist-render="v4">
+<div class="markdown-body toplist-page" data-toplist-render="v5">
   <div class="toplist-hero">
     <div class="toplist-hero__title">${escapeHtml(heroTitle)}</div>
     <p class="toplist-hero__desc">\u76ee\u524d\u5c1a\u672a\u8bfb\u53d6\u5230\u4efb\u4f55\u70ed\u641c md \u6e90\u3002</p>
@@ -356,21 +383,26 @@ function renderTopListPage(hexo) {
   const latestDay = days[0] || {};
   const latestPanel = latestDay.payload && latestDay.payload[0] ? latestDay.payload[0] : null;
   const heroMeta = newest.updatedAt
-    ? `\u6700\u65b0\u66f4\u65b0\uff1a${escapeHtml(newest.updatedAt)}`
+    ? `\u6700\u65b0\u66f4\u65b0\uff1a${escapeHtml(newest.updatedAt)} \u00b7 \u5df2\u6536\u5f55 ${days.length} \u5929 / ${items.length} \u4e2a\u65f6\u6bb5`
     : (newest.date ? `\u6700\u65b0\u65f6\u6bb5\uff1a${escapeHtml(newest.date)}${newest.hour ? ` ${escapeHtml(newest.hour)}:00` : ''}` : '');
   const heroUpdatedHtml = heroMeta
     ? `<p class="toplist-hero__updated">${heroMeta}</p>`
     : '';
   const summaryCards = latestPanel ? [
-    { label: '\u5f53\u524d\u65f6\u6bb5', value: latestPanel.hourLabel || '--', tone: 'neutral' },
-    { label: '\u65b0\u4e0a\u699c', value: latestPanel.stats && latestPanel.stats.new || 0, tone: 'new' },
-    { label: '\u4e0a\u5347', value: latestPanel.stats && latestPanel.stats.up || 0, tone: 'up' },
-    { label: '\u4e0b\u964d', value: latestPanel.stats && latestPanel.stats.down || 0, tone: 'down' }
+    { key: 'hour', label: '\u5f53\u524d\u65f6\u6bb5', value: latestPanel.hourLabel || '--', tone: 'neutral', filter: '' },
+    { key: 'new', label: '\u65b0\u4e0a\u699c', value: latestPanel.hasBaseline ? (latestPanel.stats && latestPanel.stats.new || 0) : '--', tone: 'new', filter: 'new' },
+    { key: 'up', label: '\u4e0a\u5347', value: latestPanel.hasBaseline ? (latestPanel.stats && latestPanel.stats.up || 0) : '--', tone: 'up', filter: 'up' },
+    { key: 'down', label: '\u4e0b\u964d', value: latestPanel.hasBaseline ? (latestPanel.stats && latestPanel.stats.down || 0) : '--', tone: 'down', filter: 'down' }
   ] : [];
   const summaryHtml = summaryCards.length ? `
-    <div class="toplist-hero__summary" aria-label="\u6700\u65b0\u6982\u89c8">
-      ${summaryCards.map(card => `
-        <div class="toplist-summary-card toplist-summary-card--${card.tone}">
+    <div class="toplist-hero__summary" aria-label="\u5f53\u524d\u65f6\u6bb5\u6982\u89c8">
+      ${summaryCards.map(card => card.filter ? `
+        <button type="button" class="toplist-summary-card toplist-summary-card--${card.tone} is-interactive" data-summary-key="${card.key}" data-filter="${card.filter}" aria-pressed="false">
+          <span class="toplist-summary-card__label">${escapeHtml(card.label)}</span>
+          <strong class="toplist-summary-card__value">${escapeHtml(String(card.value))}</strong>
+        </button>
+      `.trim() : `
+        <div class="toplist-summary-card toplist-summary-card--${card.tone}" data-summary-key="${card.key}">
           <span class="toplist-summary-card__label">${escapeHtml(card.label)}</span>
           <strong class="toplist-summary-card__value">${escapeHtml(String(card.value))}</strong>
         </div>
@@ -404,11 +436,14 @@ function renderTopListPage(hexo) {
     </div>
   `.trim();
 
+  const skeletonRowsHtml = Array.from({ length: 10 }, () => '<div class="toplist-skeleton-row" aria-hidden="true"></div>').join('');
+
   const daysHtml = days.map((day, index) => {
     const latestMeta = day.latestUpdatedAt
       ? `<span class="toplist-day__meta">\u6700\u65b0 ${escapeHtml(day.latestUpdatedAt.slice(11, 16))}</span>`
       : '';
-    const bodyHtml = `<div class="toplist-day__lazy" data-day-key="${escapeHtml(day.dayId)}" data-src="${escapeHtml(rootPath(hexo, day.routePath))}" data-state="${index === 0 ? 'loading' : 'idle'}"><span class="toplist-day__lazy-spinner" aria-hidden="true"></span><span class="toplist-day__lazy-text">${index === 0 ? '\u6b63\u5728\u52a0\u8f7d\u6700\u65b0\u5c0f\u65f6\u699c\u5355...' : '\u5c55\u5f00\u540e\u52a0\u8f7d\u5f53\u65e5\u5c0f\u65f6\u699c\u5355'}</span><button type="button" class="toplist-day__retry" hidden>\u91cd\u8bd5</button></div>`;
+    const skeletonHtml = index === 0 ? `<div class="toplist-day__skeleton" aria-hidden="true">${skeletonRowsHtml}</div>` : '';
+    const bodyHtml = `<div class="toplist-day__lazy${index === 0 ? ' is-initial-skeleton' : ''}" data-day-key="${escapeHtml(day.dayId)}" data-src="${escapeHtml(rootPath(hexo, day.routePath))}" data-state="${index === 0 ? 'loading' : 'idle'}"><div class="toplist-day__lazy-header"><span class="toplist-day__lazy-spinner" aria-hidden="true"></span><span class="toplist-day__lazy-text">${index === 0 ? '\u6b63\u5728\u52a0\u8f7d\u6700\u65b0\u5c0f\u65f6\u699c\u5355...' : '\u5c55\u5f00\u540e\u52a0\u8f7d\u5f53\u65e5\u5c0f\u65f6\u699c\u5355'}</span><button type="button" class="toplist-day__retry" hidden>\u91cd\u8bd5</button></div>${skeletonHtml}</div>`;
 
     return `
 <details class="toplist-day${index === 0 ? ' is-latest-day' : ''}" data-day-key="${escapeHtml(day.dayId)}" data-date="${escapeHtml(day.dateKey)}" data-panel-ids="${escapeHtml(day.panelIds.join(','))}"${index === 0 ? ' open' : ''}>
@@ -428,13 +463,14 @@ function renderTopListPage(hexo) {
   }).join('\n');
 
   return `
-<div class="markdown-body toplist-page" data-toplist-render="v4" data-default-description="${escapeHtml(DEFAULT_DESCRIPTION)}">
+<div class="markdown-body toplist-page" data-toplist-render="v5" data-default-description="${escapeHtml(DEFAULT_DESCRIPTION)}">
   <div class="toplist-hero">
-    <div class="toplist-hero__title">${escapeHtml(heroTitle)}</div>
-    <p class="toplist-hero__desc">\u6309\u65e5\u671f\u67e5\u770b\u5fae\u535a\u70ed\u641c TOP50\u3002\u9ed8\u8ba4\u5355\u5c0f\u65f6\u6d4f\u89c8\uff0c\u53ef\u5207\u6362\u4e3a\u684c\u9762\u53cc\u5217\u5bf9\u6bd4\uff0c\u5e76\u5c55\u793a\u76f8\u5bf9\u4e0a\u4e00\u5c0f\u65f6\u7684\u540d\u6b21\u53d8\u5316\u3002</p>
-    ${heroUpdatedHtml}
+    <div class="toplist-hero__head">
+      <div class="toplist-hero__title">${escapeHtml(heroTitle)}</div>
+      ${heroUpdatedHtml}
+    </div>
+    <p class="toplist-hero__desc">\u6309\u65e5\u671f\u4e0e\u5c0f\u65f6\u56de\u6eaf\u5fae\u535a\u70ed\u641c TOP50\uff0c\u652f\u6301\u8de8\u65e5\u8d8b\u52bf\u5bf9\u6bd4\u3001\u5173\u952e\u8bcd\u7b5b\u9009\u4e0e\u684c\u9762\u53cc\u5217\u5bf9\u6bd4\u3002</p>
     ${summaryHtml}
-    <p class="toplist-hero__hint">\u79fb\u52a8\u7aef\u5efa\u8bae\u4f7f\u7528\u201c\u53ea\u770b\u53d8\u5316\u201d\uff0c\u684c\u9762\u7aef\u53ef\u5f00\u542f\u201c\u53cc\u5217\u5bf9\u6bd4\u201d\u3002\u5f53\u524d\u5c0f\u65f6\u53ef\u76f4\u63a5\u7b5b\u9009\u65b0\u4e0a\u699c\u3001\u4e0a\u5347\u3001Top10 \u6216\u641c\u7d22\u5173\u952e\u8bcd\u3002</p>
     <div class="toplist-actions">
       <button type="button" class="toplist-action toplist-action--primary" data-action="expand-latest">\u67e5\u770b\u6700\u65b0</button>
       <button type="button" class="toplist-action" data-action="collapse-all">\u6298\u53e0\u5168\u90e8</button>
@@ -442,7 +478,7 @@ function renderTopListPage(hexo) {
       <button type="button" class="toplist-action toplist-action--mobile" data-action="toggle-changes" aria-pressed="false">\u53ea\u770b\u53d8\u5316</button>
     </div>
     <div class="toplist-date-controls">
-      <div class="toplist-day-jumps" aria-label="\u6700\u8fd1 5 \u5929">
+      <div class="toplist-day-jumps" aria-label="\u6700\u8fd1 6 \u5929">
         ${jumpHtml}
       </div>
       <div class="toplist-day-jumps toplist-day-jumps--mobile" aria-label="\u6700\u8fd1 3 \u5929">
@@ -474,7 +510,7 @@ function renderTopListPage(hexo) {
             <button type="button" class="toplist-calendar__nav" data-action="calendar-next" aria-label="\u4e0b\u4e00\u6708">&gt;</button>
           </div>
           <div class="toplist-calendar__weekdays" aria-hidden="true">
-            <span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span><span>Su</span>
+            <span>\u4e00</span><span>\u4e8c</span><span>\u4e09</span><span>\u56db</span><span>\u4e94</span><span>\u516d</span><span>\u65e5</span>
           </div>
           <div class="toplist-calendar__grid" role="grid" aria-label="\u53ef\u9009\u5386\u53f2\u65e5\u671f"></div>
           <div class="toplist-calendar__legend">
@@ -482,7 +518,8 @@ function renderTopListPage(hexo) {
             <span>\u6709\u70ed\u641c\u6570\u636e</span>
           </div>
           <div class="toplist-calendar__footer">
-            <span>\u70b9\u51fb\u7a7a\u767d\u533a\u57df\u6216\u6309 Esc \u5173\u95ed</span>
+            <span class="toplist-calendar__footer-desktop">\u70b9\u51fb\u7a7a\u767d\u533a\u57df\u6216\u6309 Esc \u5173\u95ed</span>
+            <span class="toplist-calendar__footer-mobile">\u70b9\u51fb\u7a7a\u767d\u533a\u57df\u5173\u95ed</span>
           </div>
         </div>
       </div>
@@ -496,6 +533,14 @@ function renderTopListPage(hexo) {
 <script src="${escapeHtml(enhancementsScriptSrc)}" defer></script>
   `.trim();
 }
+
+hexo.extend.filter.register('before_generate', function() {
+  cachedToplistBuild = null;
+});
+
+hexo.extend.filter.register('after_generate', function() {
+  cachedToplistBuild = null;
+});
 
 hexo.extend.generator.register('toplist-day-data', function() {
   const { days } = buildToplistData(this);
