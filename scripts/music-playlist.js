@@ -30,7 +30,7 @@ function loadMusicFiles(baseDir) {
       name: titleFromFilename(file),
       artist: 'Clearlight',
       url: '/' + normalizeSlash(path.posix.join('music', file)),
-      cover: '/img/bg/index_bg.jpg',
+      cover: '/img/music-cover.svg',
       theme: '#cc874c',
       filename: file
     }));

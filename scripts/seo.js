@@ -33,17 +33,21 @@ function streamToString(stream) {
 }
 
 function normalizeUrl(url) {
-  return url.replace(/^http:\/\//, 'https://');
+  return String(url || '')
+    .replace(/^http:\/\//, 'https://')
+    .replace(/\/index\.html$/, '/');
 }
 
 hexo.extend.filter.register('theme_inject', injects => {
   injects.head.raw('seo-canonical', `
 <%
-var seoCanonicalUrl = full_url_for(page.canonical_path || page.path || '/').replace(/^http:\\/\\//, 'https://');
+var seoRawUrl = full_url_for(page.canonical_path || page.path || '/');
+var seoCanonicalUrl = String(seoRawUrl).replace(/^http:\\/\\//, 'https://').replace(/\\/index\\.html$/, '/');
 var seoIsPost = page.layout === 'post' || page.__post;
+var seoIsToplist = /^toplist(\\/|$)/.test(String(page.path || '').replace(/^\\/+/, ''));
 var seoJsonLd = {
   '@context': 'https://schema.org',
-  '@type': seoIsPost ? 'BlogPosting' : 'WebPage',
+  '@type': seoIsPost ? 'BlogPosting' : (seoIsToplist ? 'CollectionPage' : 'WebPage'),
   headline: page.title || config.title,
   name: page.title || config.title,
   url: seoCanonicalUrl,
@@ -62,7 +66,7 @@ var seoJsonLd = {
 if (seoIsPost && page.date) {
   seoJsonLd.datePublished = page.date.toISOString();
 }
-if (seoIsPost && page.updated) {
+if ((seoIsPost || seoIsToplist) && page.updated) {
   seoJsonLd.dateModified = page.updated.toISOString();
 }
 %>

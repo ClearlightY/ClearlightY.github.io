@@ -324,7 +324,7 @@
       theme: '#cc874c',
       loop: 'all',
       order: 'list',
-      preload: 'metadata',
+      preload: 'none',
       volume: 0.7,
       mutex: false,
       listFolded: false,
@@ -475,6 +475,79 @@
     return chain;
   }
 
+  function syncPageAssets(nextDoc) {
+    var nextLinks = Array.prototype.slice.call(nextDoc.querySelectorAll('link[rel="stylesheet"][data-page-asset]'));
+    var desiredHrefs = {};
+    for (var i = 0; i < nextLinks.length; i++) {
+      var href = nextLinks[i].getAttribute('href') || '';
+      if (href) desiredHrefs[href] = nextLinks[i];
+    }
+    var existingLinks = document.head.querySelectorAll('link[rel="stylesheet"][data-page-asset]');
+    for (var j = 0; j < existingLinks.length; j++) {
+      var exHref = existingLinks[j].getAttribute('href') || '';
+      if (!desiredHrefs[exHref]) {
+        existingLinks[j].parentNode.removeChild(existingLinks[j]);
+      }
+    }
+    var pending = [];
+    Object.keys(desiredHrefs).forEach(function(href) {
+      var already = document.head.querySelector('link[rel="stylesheet"][href="' + href.replace(/"/g, '\\"') + '"]');
+      if (already) return;
+      var srcLink = desiredHrefs[href];
+      var link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = href;
+      link.setAttribute('data-page-asset', srcLink.getAttribute('data-page-asset') || '1');
+      pending.push(new Promise(function(resolve) {
+        var timer = setTimeout(resolve, 1500);
+        link.onload = function() { clearTimeout(timer); resolve(); };
+        link.onerror = function() { clearTimeout(timer); resolve(); };
+        document.head.appendChild(link);
+      }));
+    });
+    return Promise.all(pending);
+  }
+
+  function syncPageHeader(nextDoc) {
+    var curHeader = document.querySelector('header .header-inner');
+    var nextHeader = nextDoc.querySelector('header .header-inner');
+    if (curHeader && nextHeader && nextHeader.getAttribute('style')) {
+      curHeader.setAttribute('style', nextHeader.getAttribute('style'));
+    }
+    var curBanner = document.getElementById('banner');
+    var nextBanner = nextDoc.getElementById('banner');
+    if (curBanner && nextBanner && nextBanner.getAttribute('style')) {
+      curBanner.setAttribute('style', nextBanner.getAttribute('style'));
+    }
+    var curSub = document.getElementById('subtitle');
+    var nextSub = nextDoc.getElementById('subtitle');
+    if (curSub && nextSub) {
+      curSub.innerHTML = nextSub.innerHTML;
+    }
+  }
+
+  function syncPageScripts(nextDoc) {
+    var nextScripts = Array.prototype.slice.call(nextDoc.querySelectorAll('script[data-page-asset][src]'));
+    var chain = Promise.resolve();
+    nextScripts.forEach(function(s) {
+      var srcAttr = s.getAttribute('src') || '';
+      if (!srcAttr) return;
+      if (document.querySelector('script[src="' + srcAttr.replace(/"/g, '\\"') + '"]')) return;
+      chain = chain.then(function() {
+        return new Promise(function(resolve) {
+          var el = document.createElement('script');
+          el.src = srcAttr;
+          el.defer = true;
+          el.setAttribute('data-page-asset', s.getAttribute('data-page-asset') || '1');
+          el.onload = resolve;
+          el.onerror = resolve;
+          document.body.appendChild(el);
+        });
+      });
+    });
+    return chain;
+  }
+
   function syncDocumentSettings(nextDoc) {
     document.title = nextDoc.title;
     var nextHtml = nextDoc.documentElement;
@@ -545,7 +618,9 @@
         return;
       }
 
-      syncDocumentSettings(nextDoc);
+      return syncPageAssets(nextDoc).then(function() {
+        syncDocumentSettings(nextDoc);
+        syncPageHeader(nextDoc);
       var persistentSearch = document.getElementById('modalSearch');
       if (persistentSearch && currentMain.contains(persistentSearch)) {
         persistentSearch.parentNode.removeChild(persistentSearch);
@@ -574,7 +649,10 @@
       }
 
       return executeScriptsWithin(currentMain).then(function() {
-        refreshPageScripts();
+          return syncPageScripts(nextDoc);
+        }).then(function() {
+          refreshPageScripts();
+        });
       });
     }).catch(function() {
       window.location.href = nextUrl.href;

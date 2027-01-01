@@ -7,7 +7,7 @@ tags:
   - "OpenAI"
   - "账号注册"
   - "AI工具"
-top: 7
+sticky: 7
 abbrlink: f36eb150
 date: 2023-03-19 11:02:43
 ---
