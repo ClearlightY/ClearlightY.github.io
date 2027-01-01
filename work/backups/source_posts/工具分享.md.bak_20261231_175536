@@ -1,0 +1,147 @@
+---
+# Modify xyli 20261231 在标题和摘要中说明饿饭云、客户端及工具清单
+# title: 工具分享
+# description: "汇总 VPN、拾色器、截图工具、文件处理、搜索辅助等常用软件资源和下载链接。"
+title: 饿饭云 VPN 与 v2rayN 使用指南｜常用电脑工具分享
+description: "饿饭云（饿饭cc云）的订阅地址在哪里找？换电脑后，怎样在 v2rayN 里恢复节点列表？本文介绍订阅和客户端的区别、常见问题，附取色、截图、OCR 等电脑工具。"
+# Add xyli 20261231 补充文章关键词和主题标签
+keywords: [饿饭云, 饿饭VPN, 饿饭云VPN, 饿饭cc云, v2rayN]
+categories: "工具资源"
+tags:
+  - "饿饭云"
+  - "v2rayN"
+  - "效率工具"
+  - "VPN"
+  - "截图工具"
+  - "开发工具"
+top: 8
+abbrlink: 40064
+date: 2020-03-07 21:03:39
+---
+
+<!-- Modify xyli 20261231 将饿饭云入口移至文首，区分订阅服务和客户端
+   **推荐一个好用的梯子**: [饿饭cc云-稳定运行5年](https://api.efanapi.com/aff.php?aff=6200)
+-->
+## 饿饭云和 v2rayN 有什么区别？
+
+搜「饿饭VPN」或「饿饭云VPN」时，你可能想给电脑装客户端，也可能只是想查查套餐还剩多少流量。这两件事各有一个入口。
+
+- **饿饭云（饿饭cc云）** 提供订阅服务。要查看套餐用量、到期时间或复制个人订阅地址，可以登录 <a href="https://api.efanapi.com/aff.php?aff=6200" target="_blank" rel="sponsored noopener">饿饭云（推广链接）</a>。
+- **v2rayN** 是管理订阅的桌面客户端。到 [v2rayN 发布页](https://github.com/2dust/v2rayN/releases) 选择适合 Windows、macOS 或 Linux 的版本。
+
+来找取色器、截图软件或 OCR 工具的朋友，可以直接跳到[常用电脑工具分享](#常用电脑工具分享)。
+
+<!-- Add xyli 20261231 补充换机时的订阅步骤和常见问题 -->
+## 换电脑后，怎样恢复饿饭云的节点列表？
+
+新电脑上装好 v2rayN 后，列表可能是空的。原来的订阅仍然有效时，可以把它添加到新客户端里。
+
+1. 登录饿饭云，在自己的账户里复制适用于 v2rayN 的**个人订阅地址**。
+2. 打开 v2rayN 的「订阅分组 → 订阅分组设置」，添加一个分组。备注可以填「饿饭云」，粘贴刚才复制的订阅地址并保存。
+3. 回到主界面，选中「饿饭云」分组，点击「更新当前订阅」。更新完成后，在这个分组里查看节点列表。
+
+## 饿饭云订阅常见问题
+
+### 为什么把网页地址粘贴进去，更新后还是空的？
+
+浏览器地址栏里的登录页、本文的推广链接都只能打开网站。v2rayN 需要读取账户里生成的订阅内容。先检查分组里保存的地址，再核对服务提供的格式是否在 [v2rayN 支持的订阅格式](https://github.com/2dust/v2rayN/wiki/Description-of-subscription)里。
+
+### 重置订阅地址后，旧电脑还能更新吗？
+
+如果旧地址已失效，在旧电脑上打开原来的订阅分组，把地址换成新复制的那一条，保存后再更新。其他使用同一订阅的设备也要分别修改。
+
+### 怎么看这个月还剩多少流量？
+
+登录饿饭云查看套餐用量和流量重置日期。如果手机和电脑共用一个套餐，只看电脑客户端的流量统计会漏掉手机的用量。
+
+<!-- Modify xyli 20261231 将原工具清单接在介绍之后，保留原章节锚点
+# 一、工具
+-->
+<span id="一、工具"></span>
+
+## 常用电脑工具分享
+
+1. [VPN - v2rayN](https://www.lanzoui.com/i9q97lc)
+
+   ![1583588028954](https://gitee.com/clearlightY/mapdepot/raw/master/img/20210102174120.png)
+
+2. [拾色器 - getcolor](https://www.lanzoui.com/i5szoxa)
+
+ ![1583587792885](https://gitee.com/clearlightY/mapdepot/raw/master/img/20210102174049.png)
+
+3. [截图工具 - FastStone Capture-单文件版](https://www.lanzoui.com/ia15coh)
+
+   ![1583587947046](https://gitee.com/clearlightY/mapdepot/raw/master/img/20210103014043.png)
+
+4. [TranslucentTB-setup任务栏透明.exe](https://www.lanzoui.com/i6dsdrc)
+    ![1583587621923](https://gitee.com/clearlightY/mapdepot/raw/master/img/20210102174038.png)
+
+5. ~~[ 天若OCR开源版V5.0.0.zip](https://www.lanzoui.com/i580dmd)~~
+
+   > 目前用的比较多的是:PandaOCR, 这个可以自行搜索~
+   >
+   > QQ自帶的识图也不错
+
+   ![1583588184810](https://gitee.com/clearlightY/mapdepot/raw/master/img/20210102174443.png)
+
+   ![1583588245643](https://gitee.com/clearlightY/mapdepot/raw/master/img/20210102174458.png)
+
+6. [FxSound破解版 - 电脑音效](https://www.lanzoui.com/ia7v9wj)
+
+   ![1584101475797](https://gitee.com/clearlightY/mapdepot/raw/master/img/20210102174508.png)
+
+7. [chrom插件 - google上网助手.zip](https://www.lanzoui.com/ia88npe)
+
+      ![1584109127958](https://gitee.com/clearlightY/mapdepot/raw/master/img/20210629103958.png)
+
+   这里更加推荐一下直接访问Google的镜像:
+   
+
+Google镜像: (太好用了, 建议都收藏一下~)
+   - <https://www.google-fix.com/>
+
+     [Mirror List]: https://www.library.ac.cn/
+   
+     > 这个就不把镜像网址列出来了, 上面Mirror List网站给出的镜像网址一直可以用, 大家可以根据它进入Google
+     >
+     > ![image-20210629104120929](https://gitee.com/clearlightY/mapdepot/raw/master/img/20210629104122.png)
+
+
+
+8. [chrome插件 - google-access-helper](https://www.lanzoui.com/i4hskyd)
+
+9. ~~[Chrome浏览器 - 去除`禁用开发人员模式扩展`](https://www.lanzoui.com/ia9e10j)~~
+
+   > 当前最新的版本貌似不会再出现那个问题了, 因此这个也就不需要了~
+
+   将软件放到`版本号:79.0.3945.130`文件夹(不同浏览器版本, 名称不一样)中
+
+   ![1584192557744](https://gitee.com/clearlightY/mapdepot/raw/master/img/20210102174926.png)
+
+   ![1584192660241](https://gitee.com/clearlightY/mapdepot/raw/master/img/20210102174946.png)
+
+   以管理员身份运行, 关闭正在运行的Chrome浏览器后, 选择软件中的应用即可.
+
+   ![1584192739397](https://gitee.com/clearlightY/mapdepot/raw/master/img/20210102174956.png)
+
+10. [win10字体增强+Chrome浏览器字体增强](https://www.lanzoui.com/ia9e2di)
+
+    使用方法请访问: [win10字体显示Mac效果+Chrome字体效果增强](https://blog.csdn.net/qq_36852780/article/details/104869572)
+
+    B站视频教程:[**win10字体显示Mac效果+Chrome字体效果增强**](https://www.bilibili.com/video/BV1Q7411R7s7/)
+
+11. [录屏工具 - Bandicam](https://www.lanzoui.com/iajmo5a)
+
+    注意: 退出360等杀毒软件, 如果win10自带杀毒清理后, 打开win10自带杀毒软件将该软件添加为信任即可
+
+    ![2020-03-22_233711-1584891826669](https://gitee.com/clearlightY/mapdepot/raw/master/img/20210102175044.png)
+
+12.  [Beyond Compare 3免破解版](https://clearlight.lanzoui.com/i5ucaqt2uda)
+
+    ![image-20210629115358792](https://gitee.com/clearlightY/mapdepot/raw/master/img/20210629120651.png)
+
+13. [SpaceSniffer](https://clearlight.lanzoui.com/inZuwj4grxe)
+
+    该工具为磁盘文件已可视化界面显示出来,对于清理C盘很有效, 软件安装后, 使用管理员身份运行软件, 可以对图形界面的文件夹进行删除、进入文件夹等操作。
+
+    ![image-20210629115543946](https://gitee.com/clearlightY/mapdepot/raw/master/img/20210629115545.png)
