@@ -615,6 +615,13 @@ function renderTopListPage(hexo) {
     </div>
 
     <div class="tl-hour-strip-wrap" data-role="hour-strip-wrap">
+      <div class="tl-play-group" data-role="play-group">
+        <button type="button" class="tl-play-btn" data-action="toggle-play" aria-pressed="false" title="\u64ad\u653e\u5f53\u65e5\u6f14\u53d8\u8fc7\u7a0b (Space)">
+          <span class="tl-play-btn__ico" aria-hidden="true">&#9654;</span>
+          <span class="tl-play-btn__label">\u56de\u653e</span>
+        </button>
+        <button type="button" class="tl-speed-btn" data-action="cycle-play-speed" hidden title="\u5207\u6362\u56de\u653e\u901f\u5ea6">1x</button>
+      </div>
       <button type="button" class="tl-scroll-arrow tl-scroll-arrow--left" data-action="scroll-hours-left" aria-label="\u5411\u5de6\u6eda\u52a8\u65f6\u6bb5">&lsaquo;</button>
       <div class="tl-hour-strip" role="tablist" aria-label="\u5c0f\u65f6\u65f6\u95f4\u8f74">${hourTabsHtml}</div>
       <button type="button" class="tl-scroll-arrow tl-scroll-arrow--right" data-action="scroll-hours-right" aria-label="\u5411\u53f3\u6eda\u52a8\u65f6\u6bb5">&rsaquo;</button>
@@ -643,6 +650,9 @@ function renderTopListPage(hexo) {
           <option value="rise">\u6309\u98d9\u5347\u5e45\u5ea6</option>
           <option value="heat-delta">\u6309\u70ed\u5ea6\u589e\u5e45</option>
         </select>
+        <button type="button" class="tl-icon-btn tl-density-btn" data-action="toggle-density" aria-pressed="false" aria-label="\u5207\u6362\u7d27\u51d1\u884c\u8ddd" title="\u5207\u6362\u7d27\u51d1 / \u8212\u9002\u884c\u8ddd (D)">
+          <svg class="tl-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 10h16M4 14h16M4 18h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
       </div>
     </div>
   </header>

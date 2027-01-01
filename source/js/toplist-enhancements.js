@@ -35,10 +35,13 @@
     search: '',
     compareRightDate: '',
     compareRightHour: '',
-    prefs: { watchlist: [], mutelist: [] },
+    prefs: { watchlist: [], mutelist: [], sort: 'rank', hideAds: false, density: 'comfortable' },
     prefsVersion: 0,
     requestSeq: 0,
     loadingTimer: null,
+    playTimer: null,
+    isPlaying: false,
+    playSpeed: 1,
     activeOverlay: null,
     lastFocus: null,
     flashTitle: ''
@@ -114,16 +117,21 @@
   }
 
   function loadPrefs() {
+    var defaults = { watchlist: [], mutelist: [], sort: 'rank', hideAds: false, density: 'comfortable' };
     try {
       var raw = window.localStorage.getItem(PREFS_KEY);
-      if (!raw) return { watchlist: [], mutelist: [] };
+      if (!raw) return defaults;
       var parsed = JSON.parse(raw);
+      var validSorts = ['rank', 'heat', 'rise', 'heat-delta'];
       return {
         watchlist: Array.isArray(parsed.watchlist) ? parsed.watchlist.filter(Boolean) : [],
-        mutelist: Array.isArray(parsed.mutelist) ? parsed.mutelist.filter(Boolean) : []
+        mutelist: Array.isArray(parsed.mutelist) ? parsed.mutelist.filter(Boolean) : [],
+        sort: validSorts.indexOf(parsed.sort) >= 0 ? parsed.sort : 'rank',
+        hideAds: !!parsed.hideAds,
+        density: parsed.density === 'compact' ? 'compact' : 'comfortable'
       };
     } catch (err) {
-      return { watchlist: [], mutelist: [] };
+      return defaults;
     }
   }
 
@@ -695,6 +703,7 @@
       date: dayData.d,
       hourCount: chronoHours.length,
       uniqueCount: allTopics.length,
+      allTopics: allTopics,
       peakTopic: topPeakHeat[0] || null,
       busiestHour: busiestHour,
       hourlyActivity: hourlyActivity,
@@ -703,6 +712,204 @@
       topRisers: topRisers
     };
     return dayData._digestCache;
+  }
+
+  var RELATED_STOP_BIGRAMS = {
+    '\u56de\u5e94': 1, '\u600e\u4e48': 1, '\u4ec0\u4e48': 1, '\u771f\u7684': 1, '\u4e00\u4e2a': 1,
+    '\u4e00\u8d77': 1, '\u81ea\u5df1': 1, '\u8fd9\u4e48': 1, '\u53ef\u4ee5': 1, '\u4e0d\u4f1a': 1,
+    '\u4e3a\u4ec0': 1, '\u5b98\u65b9': 1, '\u901a\u62a5': 1, '\u6700\u65b0': 1, '\u4eca\u5929': 1,
+    '\u4eca\u5e74': 1, '\u5fae\u535a': 1, '\u89c6\u9891': 1, '\u7f51\u53cb': 1, '\u4e0d\u662f': 1,
+    '\u8fd9\u662f': 1, '\u90fd\u662f': 1, '\u8fd8\u662f': 1, '\u6ca1\u6709': 1, '\u5df2\u7ecf': 1,
+    '\u73b0\u5728': 1, '\u65f6\u5019': 1, '\u539f\u6765': 1, '\u611f\u89c9': 1, '\u592a\u597d': 1
+  };
+
+  function extractTopicTokens(title) {
+    var tokens = {};
+    var str = String(title || '').trim();
+    if (!str) return tokens;
+
+    // Alphanumeric entities (e.g. SU7, iPhone, AI, v2ray, 4AM), skipping standalone years 2024..2029
+    var enMatches = str.toLowerCase().match(/[a-z0-9]{2,}/g);
+    if (enMatches) {
+      for (var i = 0; i < enMatches.length; i++) {
+        var tok = enMatches[i];
+        if (/^202[0-9]$/.test(tok)) continue;
+        tokens['e:' + tok] = true;
+      }
+    }
+
+    // CJK 2-char bigrams across contiguous Han character spans
+    var cjkSpans = str.match(/[\u4e00-\u9fff]{2,}/g);
+    if (cjkSpans) {
+      for (var s = 0; s < cjkSpans.length; s++) {
+        var span = cjkSpans[s];
+        for (var c = 0; c < span.length - 1; c++) {
+          var bg = span.slice(c, c + 2);
+          if (!RELATED_STOP_BIGRAMS[bg]) {
+            tokens['c:' + bg] = true;
+          }
+        }
+      }
+    }
+    return tokens;
+  }
+
+  function ensureRelatedIndex(dayData) {
+    if (dayData._relIndex) return dayData._relIndex;
+    var digest = computeDailyDigest(dayData);
+    var topics = (digest && digest.allTopics) ? digest.allTopics : [];
+    var df = {};
+    var entries = [];
+    for (var i = 0; i < topics.length; i++) {
+      var toks = extractTopicTokens(topics[i].title);
+      var keys = Object.keys(toks);
+      for (var k = 0; k < keys.length; k++) {
+        df[keys[k]] = (df[keys[k]] || 0) + 1;
+      }
+      entries.push({ topic: topics[i], tokens: toks, keys: keys });
+    }
+    var n = Math.max(1, topics.length);
+    var idf = {};
+    Object.keys(df).forEach(function(k) {
+      idf[k] = Math.log((n + 1) / (df[k] + 1)) + 1;
+    });
+    for (var e = 0; e < entries.length; e++) {
+      var norm = 0;
+      var ks = entries[e].keys;
+      for (var j = 0; j < ks.length; j++) {
+        var w = idf[ks[j]] || 1;
+        norm += w * w;
+      }
+      entries[e].norm = Math.sqrt(norm) || 1;
+    }
+    dayData._relIndex = { entries: entries, df: df, idf: idf, total: n };
+    return dayData._relIndex;
+  }
+
+  function computeRelatedTopics(dayData, targetTitle) {
+    if (!dayData || !targetTitle) return [];
+    var idx = ensureRelatedIndex(dayData);
+    var targetToks = extractTopicTokens(targetTitle);
+    var targetKeys = Object.keys(targetToks);
+    if (!targetKeys.length) return [];
+
+    var tNormSq = 0;
+    for (var k = 0; k < targetKeys.length; k++) {
+      var tw = idx.idf[targetKeys[k]] || 1;
+      tNormSq += tw * tw;
+    }
+    var tNorm = Math.sqrt(tNormSq) || 1;
+    var rareDfLimit = Math.max(8, Math.floor(idx.total * 0.08));
+    var targetLower = targetTitle.toLowerCase();
+    var scored = [];
+
+    for (var i = 0; i < idx.entries.length; i++) {
+      var cand = idx.entries[i];
+      if (cand.topic.title === targetTitle) continue;
+      var dot = 0;
+      var shared = 0;
+      var hasRare = false;
+      for (var j = 0; j < targetKeys.length; j++) {
+        var key = targetKeys[j];
+        if (cand.tokens[key]) {
+          var w = idx.idf[key] || 1;
+          dot += w * w;
+          shared += 1;
+          if ((idx.df[key] || 999) <= rareDfLimit) hasRare = true;
+        }
+      }
+      if (!shared) continue;
+      var cos = dot / (tNorm * cand.norm);
+      var candLower = cand.topic.title.toLowerCase();
+      var containsBonus = (targetLower.length >= 3 && candLower.indexOf(targetLower) !== -1) ||
+        (candLower.length >= 3 && targetLower.indexOf(candLower) !== -1) ? 0.25 : 0;
+      var score = cos + containsBonus;
+      if (score >= 0.22 && (hasRare || shared >= 2 || containsBonus > 0)) {
+        scored.push({ topic: cand.topic, score: score });
+      }
+    }
+
+    scored.sort(function(a, b) {
+      if (Math.abs(b.score - a.score) > 0.04) return b.score - a.score;
+      return b.topic.hoursCount - a.topic.hoursCount || a.topic.bestRank - b.topic.bestRank;
+    });
+    return scored.slice(0, 5).map(function(x) { return x.topic; });
+  }
+
+  function collectCachedCrossDayPresence(title, currentDate) {
+    var byDate = {};
+    Object.keys(appState.dayCache).forEach(function(dt) {
+      var dObj = appState.dayCache[dt];
+      if (!dObj || !dObj.hours) return;
+      var hoursCount = 0;
+      var bestRank = 999;
+      var maxHeat = 0;
+      var peakHour = '';
+      for (var h = 0; h < dObj.hours.length; h++) {
+        var hr = dObj.hours[h];
+        for (var i = 0; i < hr.e.length; i++) {
+          if (hr.e[i][0] === title) {
+            hoursCount += 1;
+            var rk = i + 1;
+            var ht = Number(hr.e[i][1]) || 0;
+            if (rk < bestRank) bestRank = rk;
+            if (ht >= maxHeat) {
+              maxHeat = ht;
+              peakHour = hr.h;
+            }
+            break;
+          }
+        }
+      }
+      if (hoursCount > 0) {
+        byDate[dt] = {
+          date: dt,
+          hoursCount: hoursCount,
+          bestRank: bestRank,
+          maxHeat: maxHeat,
+          peakHour: peakHour,
+          isCurrent: dt === currentDate
+        };
+      }
+    });
+    return byDate;
+  }
+
+  function renderCrossDayHtml(byDate, monthMatches, loadingMonths) {
+    var daysList = Object.keys(byDate).sort().map(function(k) { return byDate[k]; });
+    var extraArchives = (monthMatches || []).filter(function(m) {
+      return !byDate[m.peakDay];
+    });
+
+    var totalSpotted = daysList.length + extraArchives.length;
+    if (totalSpotted <= 1 && !loadingMonths) {
+      return '<div class="tl-crossday-empty">\u4eca\u65e5\u72ec\u7acb\u4e0a\u699c\u8bdd\u9898\uff08\u8fd1\u671f\u672a\u89c1\u8de8\u65e5\u5ef6\u7eed\u8bb0\u5f55\uff09</div>';
+    }
+
+    var badgeText = totalSpotted > 1
+      ? ('\u8de8 ' + totalSpotted + ' \u5929\u4e0a\u699c \u00b7 \u70b9\u51fb\u8df3\u8f6c\u5f53\u65e5\u73b0\u573a')
+      : '\u6b63\u5728\u68c0\u7d22\u540c\u6708\u5386\u53f2\u8bb0\u5f55...';
+
+    var pills = daysList.map(function(d) {
+      var cls = 'tl-crossday-pill' + (d.isCurrent ? ' is-current' : '');
+      var attrs = d.isCurrent ? '' : (' data-drawer-jump-date="' + esc(d.date) + '" data-drawer-jump-hour="' + esc(d.peakHour) + '"');
+      return '<button type="button" class="' + cls + '"' + attrs + (d.isCurrent ? ' disabled' : '') + '>' +
+        '<strong>' + esc(d.date.slice(5)) + '</strong>' +
+        '<span>#' + d.bestRank + ' \u00b7 ' + d.hoursCount + 'h' + (d.isCurrent ? ' (\u5f53\u524d)' : '') + '</span>' +
+      '</button>';
+    });
+
+    extraArchives.forEach(function(m) {
+      pills.push(
+        '<button type="button" class="tl-crossday-pill" data-drawer-jump-date="' + esc(m.peakDay) + '" data-drawer-jump-hour="' + esc(m.peakHour) + '">' +
+          '<strong>' + esc(m.peakDay.slice(5)) + '</strong>' +
+          '<span>#' + m.bestRank + ' \u00b7 ' + m.hoursCount + 'h</span>' +
+        '</button>'
+      );
+    });
+
+    return '<div class="tl-crossday-meta">' + esc(badgeText) + '</div>' +
+      '<div class="tl-crossday-pills">' + pills.join('') + '</div>';
   }
 
   function computeTopicTrajectory(dayData, title) {
@@ -1129,7 +1336,14 @@
       if (searchInput && searchInput.value !== appState.search) searchInput.value = appState.search;
       var sortSelect = controlsBar.querySelector('[data-role="sort-select"]');
       if (sortSelect && sortSelect.value !== appState.sort) sortSelect.value = appState.sort;
+      var densityBtn = controlsBar.querySelector('[data-action="toggle-density"]');
+      if (densityBtn) {
+        var isCmp = appState.prefs.density === 'compact';
+        densityBtn.classList.toggle('is-active', isCmp);
+        densityBtn.setAttribute('aria-pressed', isCmp ? 'true' : 'false');
+      }
     }
+    updatePlayControls();
 
     // Floating Sticky Bar sync
     var floatDate = root.querySelector('[data-role="float-date"]');
@@ -1514,6 +1728,7 @@
 
   function selectDate(dateStr, preferredHour) {
     if (!dateStr) return Promise.resolve();
+    stopPlayback();
     var seq = ++appState.requestSeq;
     clearLoadingTimer();
 
@@ -1551,9 +1766,9 @@
         : dayData.hours[0].h;
       appState.compareRightDate = '';
       appState.compareRightHour = '';
-      renderCurrent();
       var hs = appState.root && appState.root.querySelector('.tl-hour-strip');
-      if (hs) hs.scrollLeft = 0;
+      if (hs && hs.scrollLeft) hs.scrollLeft = 0;
+      renderCurrent();
 
       // Silently warm the next adjacent day (prev day in history) for effortless sequential browsing
       var nextPrev = getAdjacentDate(1);
@@ -1719,6 +1934,7 @@
     var traj = computeTopicTrajectory(dayData, title);
     if (!traj) return;
 
+    stopPlayback();
     closeOverlay();
     appState.lastFocus = document.activeElement;
     appState.activeOverlay = 'drawer';
@@ -1741,6 +1957,19 @@
       return '<tr><td><strong>' + esc(pt.hour) + '</strong></td><td>#' + pt.rank + '</td><td>' + esc(formatHeat(pt.heat) || '--') + '</td><td><button type="button" class="tl-link-btn" data-drawer-jump="' + esc(pt.hour) + '">\u67e5\u770b\u8be5\u65f6\u6bb5</button></td></tr>';
     }).join('');
 
+    var cachedCross = collectCachedCrossDayPresence(title, dayData.d);
+    var related = computeRelatedTopics(dayData, title);
+    var relatedHtml = related.length
+      ? '<div class="tl-svg-box"><h4 class="tl-svg-box__title">\u5f53\u65e5\u5173\u8054\u8bdd\u9898\uff08\u70b9\u51fb\u5207\u6362\u8f68\u8ff9\uff09</h4><div class="tl-related-list">' +
+          related.map(function(rt) {
+            return '<button type="button" class="tl-related-chip" data-drawer-related="' + esc(rt.title) + '">' +
+              '<span class="tl-related-chip__title">' + esc(rt.title) + '</span>' +
+              '<span class="tl-related-chip__meta">#' + rt.bestRank + ' \u00b7 ' + rt.hoursCount + 'h</span>' +
+            '</button>';
+          }).join('') +
+        '</div></div>'
+      : '';
+
     drawer.innerHTML =
       '<div class="tl-modal__head">' +
         '<div><h3 class="tl-modal__title">' + esc(title) + '</h3><p class="tl-modal__sub">' + esc(traj.date) + ' \u5f53\u65e5\u5728\u699c\u751f\u547d\u5468\u671f</p></div>' +
@@ -1761,16 +1990,82 @@
           '<button type="button" class="tl-ext-link" data-drawer-watch>' + (isWatched ? '\u2605 \u5df2\u5173\u6ce8' : '\u2606 \u52a0\u5165\u5173\u6ce8\u8bcd') + '</button>' +
           '<button type="button" class="tl-ext-link" data-drawer-copy>\u590d\u5236\u6807\u9898</button>' +
         '</div>' +
+        '<div class="tl-svg-box tl-crossday-card">' +
+          '<h4 class="tl-svg-box__title">\u8de8\u65e5\u751f\u547d\u5468\u671f</h4>' +
+          '<div data-drawer-crossday>' + renderCrossDayHtml(cachedCross, [], true) + '</div>' +
+        '</div>' +
         renderTrajectoryCharts(traj) +
+        relatedHtml +
         '<div class="tl-svg-box">' +
           '<h4 class="tl-svg-box__title">\u9010\u5c0f\u65f6\u4e0a\u699c\u660e\u7ec6</h4>' +
           '<table class="tl-timeline-table"><thead><tr><th>\u65f6\u6bb5</th><th>\u6392\u540d</th><th>\u70ed\u5ea6</th><th>\u64cd\u4f5c</th></tr></thead><tbody>' + rowsHtml + '</tbody></table>' +
         '</div>' +
       '</div>';
 
+    // Asynchronously enrich cross-day lifecycle from current + adjacent month search index
+    var allMonths = (appState.index && appState.index.months) ? appState.index.months : [];
+    var curMonth = dayData.d.slice(0, 7);
+    var mIdx = allMonths.indexOf(curMonth);
+    var targetMonths = [];
+    if (mIdx >= 0) {
+      targetMonths.push(allMonths[mIdx]);
+      if (allMonths[mIdx + 1]) targetMonths.push(allMonths[mIdx + 1]);
+    }
+    if (targetMonths.length) {
+      Promise.all(targetMonths.map(function(mk) {
+        return fetchSearchMonth(mk).catch(function() { return null; });
+      })).then(function(list) {
+        if (!document.body.contains(drawer)) return;
+        var extra = [];
+        for (var i = 0; i < list.length; i++) {
+          var md = list[i];
+          if (!md || !md.t) continue;
+          for (var j = 0; j < md.t.length; j++) {
+            var r = md.t[j]; // [title, bestRank, maxHeat, hoursCount, firstDay, lastDay, peakDay, peakHour]
+            if (r[0] === title) {
+              var fullPeakDay = (r[6] && String(r[6]).length === 2 && md.m) ? (md.m + '-' + r[6]) : String(r[6] || '');
+              var fullPeakHour = (r[7] && String(r[7]).length === 2) ? (r[7] + ':00') : String(r[7] || '');
+              if (fullPeakDay) {
+                extra.push({
+                  bestRank: r[1],
+                  maxHeat: r[2],
+                  hoursCount: r[3],
+                  firstDay: (r[4] && String(r[4]).length === 2 && md.m) ? (md.m + '-' + r[4]) : String(r[4] || ''),
+                  lastDay: (r[5] && String(r[5]).length === 2 && md.m) ? (md.m + '-' + r[5]) : String(r[5] || ''),
+                  peakDay: fullPeakDay,
+                  peakHour: fullPeakHour
+                });
+              }
+            }
+          }
+        }
+        var box = drawer.querySelector('[data-drawer-crossday]');
+        if (box) box.innerHTML = renderCrossDayHtml(collectCachedCrossDayPresence(title, dayData.d), extra, false);
+      });
+    } else {
+      var boxNow = drawer.querySelector('[data-drawer-crossday]');
+      if (boxNow) boxNow.innerHTML = renderCrossDayHtml(cachedCross, [], false);
+    }
+
     drawer.addEventListener('click', function(e) {
       if (e.target.closest('[data-drawer-close]')) { closeOverlay(); return; }
       if (e.target.closest('[data-drawer-copy]')) { copyText(title, '\u5df2\u590d\u5236\u8bdd\u9898\u6807\u9898'); return; }
+      var relBtn = e.target.closest('[data-drawer-related]');
+      if (relBtn) {
+        var relTitle = relBtn.getAttribute('data-drawer-related');
+        if (relTitle) openTrajectoryDrawer(relTitle);
+        return;
+      }
+      var jumpDateBtn = e.target.closest('[data-drawer-jump-date]');
+      if (jumpDateBtn) {
+        var jd = jumpDateBtn.getAttribute('data-drawer-jump-date');
+        var jh = jumpDateBtn.getAttribute('data-drawer-jump-hour') || '';
+        closeOverlay();
+        appState.view = 'hourly';
+        appState.flashTitle = title;
+        selectDate(jd, jh);
+        return;
+      }
       var watchBtn = e.target.closest('[data-drawer-watch]');
       if (watchBtn) {
         var idx = appState.prefs.watchlist.indexOf(title);
@@ -2077,7 +2372,9 @@
       '<div class="tl-modal__head"><h3 class="tl-modal__title">\u952e\u76d8\u5feb\u6377\u952e</h3><button type="button" class="tl-modal__close" data-sc-close aria-label="\u5173\u95ed">&times;</button></div>' +
       '<div class="tl-modal__body"><div class="tl-shortcuts-grid">' +
         '<div class="tl-shortcut-row"><span>\u5207\u6362\u4e0a\u4e00\u5c0f\u65f6 / \u4e0b\u4e00\u5c0f\u65f6</span><span><kbd class="tl-kbd">\u2190</kbd> / <kbd class="tl-kbd">\u2192</kbd></span></div>' +
+        '<div class="tl-shortcut-row"><span>\u64ad\u653e / \u6682\u505c\u5f53\u65e5\u65f6\u95f4\u8f74\u56de\u653e</span><kbd class="tl-kbd">Space</kbd></div>' +
         '<div class="tl-shortcut-row"><span>\u5207\u6362\u524d\u4e00\u5929 / \u540e\u4e00\u5929</span><span><kbd class="tl-kbd">[</kbd> / <kbd class="tl-kbd">]</kbd></span></div>' +
+        '<div class="tl-shortcut-row"><span>\u5207\u6362\u7d27\u51d1 / \u8212\u9002\u884c\u8ddd</span><kbd class="tl-kbd">D</kbd></div>' +
         '<div class="tl-shortcut-row"><span>\u805a\u7126\u5f53\u524d\u699c\u5355\u7b5b\u9009</span><kbd class="tl-kbd">/</kbd></div>' +
         '<div class="tl-shortcut-row"><span>\u5168\u7ad9\u5386\u53f2\u70ed\u641c\u68c0\u7d22</span><kbd class="tl-kbd">Ctrl+K / \u2318K</kbd></div>' +
         '<div class="tl-shortcut-row"><span>\u5207\u6362 \u6309\u5c0f\u65f6 / \u5f53\u65e5\u7cbe\u534e / \u53cc\u680f\u5bf9\u6bd4</span><span><kbd class="tl-kbd">1</kbd> <kbd class="tl-kbd">2</kbd> <kbd class="tl-kbd">3</kbd></span></div>' +
@@ -2197,6 +2494,108 @@
     portal.appendChild(tip);
   }
 
+  /* -------------------- Playback & Density Helpers -------------------- */
+  function updatePlayControls() {
+    if (!appState.root) return;
+    var playBtn = appState.root.querySelector('[data-action="toggle-play"]');
+    var speedBtn = appState.root.querySelector('[data-action="cycle-play-speed"]');
+    var dayData = appState.dayCache[appState.currentDate];
+    var total = dayData && dayData.hours ? dayData.hours.length : 0;
+    if (playBtn) {
+      playBtn.disabled = total < 2;
+      playBtn.classList.toggle('is-playing', appState.isPlaying);
+      playBtn.setAttribute('aria-pressed', appState.isPlaying ? 'true' : 'false');
+      var ico = playBtn.querySelector('.tl-play-btn__ico');
+      var lbl = playBtn.querySelector('.tl-play-btn__label');
+      if (ico) ico.textContent = appState.isPlaying ? '\u23f8' : '\u25b6';
+      if (lbl) {
+        if (appState.isPlaying && dayData && total > 0) {
+          var idx = dayData.hours.findIndex(function(h) { return h.h === appState.currentHour; });
+          var stepNo = idx >= 0 ? (total - idx) : 1;
+          lbl.textContent = (stepNo < 10 ? '0' + stepNo : stepNo) + '/' + (total < 10 ? '0' + total : total);
+        } else {
+          lbl.textContent = '\u56de\u653e';
+        }
+      }
+    }
+    if (speedBtn) {
+      speedBtn.hidden = !appState.isPlaying;
+      speedBtn.textContent = appState.playSpeed + 'x';
+    }
+  }
+
+  function stopPlayback() {
+    if (appState.playTimer) {
+      clearInterval(appState.playTimer);
+      appState.playTimer = null;
+    }
+    if (appState.isPlaying) {
+      appState.isPlaying = false;
+      updatePlayControls();
+    }
+  }
+
+  function schedulePlayTick() {
+    if (appState.playTimer) clearInterval(appState.playTimer);
+    var intervalMs = appState.playSpeed === 2 ? 650 : 1250;
+    appState.playTimer = setInterval(function() {
+      var dayData = appState.dayCache[appState.currentDate];
+      if (!appState.root || !dayData || !dayData.hours.length || appState.view !== 'hourly') {
+        stopPlayback();
+        return;
+      }
+      var idx = dayData.hours.findIndex(function(h) { return h.h === appState.currentHour; });
+      if (idx <= 0) {
+        stopPlayback();
+        showToast('\u5f53\u65e5\u6f14\u53d8\u56de\u653e\u5b8c\u6210');
+        return;
+      }
+      appState.currentHour = dayData.hours[idx - 1].h;
+      renderCurrent();
+      var activeBtn = appState.root.querySelector('.tl-hour-tab.is-active');
+      if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+        try { activeBtn.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest', inline: 'nearest' }); } catch (err) {}
+      }
+    }, intervalMs);
+  }
+
+  function startPlayback() {
+    var dayData = appState.dayCache[appState.currentDate];
+    if (!dayData || !dayData.hours || dayData.hours.length < 2) return;
+    appState.view = 'hourly';
+    appState.isPlaying = true;
+    var curIdx = dayData.hours.findIndex(function(h) { return h.h === appState.currentHour; });
+    if (curIdx <= 0) {
+      // Start chronologically from the earliest hour of the day
+      appState.currentHour = dayData.hours[dayData.hours.length - 1].h;
+    }
+    renderCurrent();
+    var activeBtn = appState.root && appState.root.querySelector('.tl-hour-tab.is-active');
+    if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+      try { activeBtn.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'nearest' }); } catch (err) {}
+    }
+    schedulePlayTick();
+  }
+
+  function togglePlayback() {
+    if (appState.isPlaying) {
+      stopPlayback();
+    } else {
+      startPlayback();
+    }
+  }
+
+  function cyclePlaySpeed() {
+    appState.playSpeed = appState.playSpeed === 1 ? 2 : 1;
+    updatePlayControls();
+    if (appState.isPlaying) schedulePlayTick();
+  }
+
+  function applyDensity() {
+    if (!appState.root) return;
+    appState.root.classList.toggle('is-compact', appState.prefs.density === 'compact');
+  }
+
   /* -------------------- Step Navigation Helpers -------------------- */
   function stepDay(delta) {
     var days = appState.index ? appState.index.days : [];
@@ -2206,7 +2605,8 @@
     selectDate(days[next].d);
   }
 
-  function stepHour(delta) {
+  function stepHour(delta, withToast) {
+    stopPlayback();
     var dayData = appState.dayCache[appState.currentDate];
     if (!dayData || !dayData.hours.length) return;
     var idx = dayData.hours.findIndex(function(h) { return h.h === appState.currentHour; });
@@ -2214,6 +2614,9 @@
     if (idx < 0 || next < 0 || next >= dayData.hours.length) return;
     appState.currentHour = dayData.hours[next].h;
     renderCurrent();
+    if (withToast) {
+      showToast('\u5df2\u5207\u6362\u81f3 ' + appState.currentHour);
+    }
     var activeBtn = appState.root.querySelector('.tl-hour-tab.is-active');
     if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
       try { activeBtn.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest', inline: 'nearest' }); } catch (err) {}
@@ -2249,15 +2652,16 @@
       appState.view = 'hourly';
     }
     appState.filter = qFilter || 'all';
-    appState.sort = qSort || 'rank';
+    appState.sort = qSort || appState.prefs.sort || 'rank';
     appState.search = qSearch || '';
     appState.category = '';
-    appState.hideAds = false;
+    appState.hideAds = !!appState.prefs.hideAds;
 
     return { targetDate: targetDate, targetHour: targetHour };
   }
 
   function cleanup() {
+    stopPlayback();
     clearLoadingTimer();
     document.body.classList.remove('toplist-page-active');
     closeOverlay();
@@ -2406,14 +2810,20 @@
         stepDay(1);
       } else if (action === 'next-day') {
         stepDay(-1);
+      } else if (action === 'toggle-play') {
+        togglePlayback();
+      } else if (action === 'cycle-play-speed') {
+        cyclePlaySpeed();
       } else if (action === 'pick-hour') {
         if (hourStrip && hourStrip.getAttribute('data-dragged') === '1') return;
+        stopPlayback();
         appState.currentHour = actionEl.getAttribute('data-hour');
         renderCurrent();
         if (typeof actionEl.scrollIntoView === 'function') {
           try { actionEl.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest', inline: 'nearest' }); } catch (err) {}
         }
       } else if (action === 'jump-hour-from-digest') {
+        stopPlayback();
         appState.view = 'hourly';
         appState.currentHour = actionEl.getAttribute('data-hour');
         renderCurrent();
@@ -2428,11 +2838,14 @@
       } else if (action === 'set-view') {
         var v = actionEl.getAttribute('data-view');
         if (v === 'compare' && !isDesktop()) return;
+        stopPlayback();
         appState.view = v;
         renderCurrent();
       } else if (action === 'open-calendar') {
+        stopPlayback();
         openCalendarModal();
       } else if (action === 'open-archive-search') {
+        stopPlayback();
         openArchiveSearchModal();
       } else if (action === 'open-prefs') {
         openPrefsModal();
@@ -2454,7 +2867,15 @@
         renderCurrent();
       } else if (action === 'toggle-ads') {
         appState.hideAds = !appState.hideAds;
+        appState.prefs.hideAds = appState.hideAds;
+        savePrefs();
         renderCurrent();
+      } else if (action === 'toggle-density') {
+        appState.prefs.density = appState.prefs.density === 'compact' ? 'comfortable' : 'compact';
+        savePrefs();
+        applyDensity();
+        renderHeaderControls(appState.dayCache[appState.currentDate], computeHourSnapshot(appState.dayCache[appState.currentDate], appState.currentHour));
+        showToast(appState.prefs.density === 'compact' ? '\u5df2\u5207\u6362\u4e3a\u7d27\u51d1\u884c\u8ddd' : '\u5df2\u5207\u6362\u4e3a\u8212\u9002\u884c\u8ddd');
       } else if (action === 'toggle-muted-temp') {
         appState.showMutedTemporarily = !appState.showMutedTemporarily;
         renderCurrent();
@@ -2508,6 +2929,8 @@
       if (!t) return;
       if (t.matches('[data-role="sort-select"]')) {
         appState.sort = t.value;
+        appState.prefs.sort = t.value;
+        savePrefs();
         renderCurrent();
       } else if (t.matches('[data-action="cmp-left-date"]')) {
         selectDate(t.value);
@@ -2523,6 +2946,28 @@
         renderCurrent();
       }
     });
+
+    // Mobile horizontal swipe on workspace body to step between hours
+    var bodyEl = root.querySelector('[data-role="workspace-body"]');
+    if (bodyEl) {
+      var swipe = null;
+      on(bodyEl, 'touchstart', function(e) {
+        if (isDesktop() || appState.view !== 'hourly' || appState.activeOverlay) return;
+        if (!e.touches || e.touches.length !== 1) return;
+        if (e.target && e.target.closest && e.target.closest('.tl-hour-strip, .tl-quick-days, input, select')) return;
+        swipe = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
+      }, { passive: true });
+      on(bodyEl, 'touchend', function(e) {
+        if (!swipe || !e.changedTouches || !e.changedTouches.length) return;
+        var dx = e.changedTouches[0].clientX - swipe.x;
+        var dy = e.changedTouches[0].clientY - swipe.y;
+        var dt = Date.now() - swipe.t;
+        swipe = null;
+        if (dt < 600 && Math.abs(dx) >= 64 && Math.abs(dx) > Math.abs(dy) * 1.6) {
+          stepHour(dx < 0 ? 1 : -1, true);
+        }
+      }, { passive: true });
+    }
 
     // Global click outside closes popovers
     on(document, 'click', function(e) {
@@ -2552,6 +2997,15 @@
         e.preventDefault();
         var sInp = root.querySelector('[data-role="local-search"]');
         if (sInp) { sInp.focus(); sInp.select(); }
+      } else if (e.key === ' ' && tag !== 'BUTTON' && tag !== 'A' && appState.view === 'hourly') {
+        e.preventDefault();
+        togglePlayback();
+      } else if (e.key === 'd' || e.key === 'D') {
+        appState.prefs.density = appState.prefs.density === 'compact' ? 'comfortable' : 'compact';
+        savePrefs();
+        applyDensity();
+        renderHeaderControls(appState.dayCache[appState.currentDate], computeHourSnapshot(appState.dayCache[appState.currentDate], appState.currentHour));
+        showToast(appState.prefs.density === 'compact' ? '\u5df2\u5207\u6362\u4e3a\u7d27\u51d1\u884c\u8ddd' : '\u5df2\u5207\u6362\u4e3a\u8212\u9002\u884c\u8ddd');
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
         stepHour(-1);
@@ -2619,6 +3073,7 @@
       appState.dayCache[boot.initialDay.d] = normalizeDayPayload(boot.initialDay);
     }
 
+    applyDensity();
     bindEvents(root);
 
     var route = parseInitialRoute(boot);

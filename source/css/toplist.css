@@ -289,12 +289,17 @@ html.tl-overlay-open .site-music-player {
   position: relative;
   overflow: hidden;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.56rem;
   margin-bottom: 0.9rem;
   padding: 0.78rem 0.95rem;
   border-radius: 16px;
   background: var(--tl-bg-subtle);
   border: 1px solid var(--tl-border);
+}
+
+.toplist-app .tl-workspace-header > * {
+  min-width: 0;
 }
 
 .toplist-app .tl-loading-bar {
@@ -580,9 +585,74 @@ html.tl-overlay-open .site-music-player {
    ========================================================================== */
 .toplist-app .tl-hour-strip-wrap {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 0.36rem;
+}
+
+.toplist-app .tl-play-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: 0 0 auto;
+}
+
+.toplist-app .tl-play-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.26rem 0.62rem;
+  border-radius: 999px;
+  border: 1px solid var(--tl-accent-border);
+  background: var(--tl-accent-bg);
+  color: var(--tl-accent);
+  font-size: 0.76rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.toplist-app .tl-play-btn:hover:not(:disabled) {
+  background: var(--tl-accent);
+  color: #fff;
+}
+
+.toplist-app .tl-play-btn.is-playing {
+  background: var(--tl-accent);
+  border-color: var(--tl-accent);
+  color: #fff;
+  box-shadow: 0 0 0 3px var(--tl-accent-bg);
+}
+
+.toplist-app .tl-play-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.toplist-app .tl-play-btn__ico {
+  font-size: 0.68rem;
+  line-height: 1;
+}
+
+.toplist-app .tl-speed-btn {
+  appearance: none;
+  padding: 0.22rem 0.44rem;
+  border-radius: 999px;
+  border: 1px solid var(--tl-border-strong);
+  background: var(--tl-bg-card);
+  color: var(--tl-text-sec);
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.toplist-app .tl-speed-btn:hover {
+  border-color: var(--tl-accent-border);
+  color: var(--tl-accent);
 }
 
 .toplist-app .tl-compare-badge {
@@ -828,6 +898,41 @@ html.tl-overlay-open .site-music-player {
   font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
+}
+
+.toplist-app .tl-density-btn.is-active {
+  border-color: var(--tl-accent-border);
+  background: var(--tl-accent-bg);
+  color: var(--tl-accent);
+}
+
+/* Compact Density Mode (15+ rows above the fold on desktop) */
+.toplist-app.is-compact .tl-list {
+  gap: 0.22rem;
+}
+
+.toplist-app.is-compact .tl-row {
+  padding: 0.34rem 0.72rem;
+  border-radius: 9px;
+}
+
+.toplist-app.is-compact .tl-rank {
+  width: 1.75rem;
+  height: 1.38rem;
+  font-size: 0.75rem;
+}
+
+.toplist-app.is-compact .tl-row__link {
+  font-size: 0.88rem;
+  line-height: 1.32;
+}
+
+.toplist-app.is-compact .tl-heat-val {
+  font-size: 0.76rem;
+}
+
+.toplist-app.is-compact .tl-heat-bar {
+  height: 2.5px;
 }
 
 .toplist-app .tl-cat-bar {
@@ -2261,6 +2366,98 @@ html[data-user-color-scheme='dark'] .tl-toast {
   color: #0f172a;
 }
 
+/* Cross-Day Lifecycle & Related Topics inside Trajectory Drawer */
+.tl-portal-root .tl-crossday-meta,
+.tl-portal-root .tl-crossday-empty {
+  font-size: 0.78rem;
+  color: var(--tl-text-sec);
+}
+
+.tl-portal-root .tl-crossday-meta {
+  margin-bottom: 0.45rem;
+  font-weight: 600;
+  color: var(--tl-accent);
+}
+
+.tl-portal-root .tl-crossday-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.38rem;
+}
+
+.tl-portal-root .tl-crossday-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.28rem 0.58rem;
+  border-radius: 999px;
+  border: 1px solid var(--tl-border-strong);
+  background: var(--tl-bg-card);
+  color: var(--tl-text);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.tl-portal-root .tl-crossday-pill:hover:not(:disabled) {
+  border-color: var(--tl-accent-border);
+  background: var(--tl-accent-bg);
+  color: var(--tl-accent);
+}
+
+.tl-portal-root .tl-crossday-pill.is-current {
+  border-color: var(--tl-accent-border);
+  background: var(--tl-accent-bg);
+  color: var(--tl-accent);
+  cursor: default;
+}
+
+.tl-portal-root .tl-related-list {
+  display: grid;
+  gap: 0.36rem;
+}
+
+.tl-portal-root .tl-related-chip {
+  appearance: none;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.42rem 0.62rem;
+  border-radius: 10px;
+  border: 1px solid var(--tl-border);
+  background: var(--tl-bg-card);
+  color: var(--tl-text);
+  font-size: 0.82rem;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.tl-portal-root .tl-related-chip:hover {
+  border-color: var(--tl-accent-border);
+  background: var(--tl-bg-hover);
+}
+
+.tl-portal-root .tl-related-chip__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 550;
+}
+
+.tl-portal-root .tl-related-chip__meta {
+  flex: 0 0 auto;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--tl-accent);
+  font-variant-numeric: tabular-nums;
+}
+
 .tl-shortcuts-grid {
   display: grid;
   gap: 0.45rem;
@@ -2347,14 +2544,29 @@ html[data-user-color-scheme='dark'] .tl-toast {
   }
 
   .toplist-app .tl-hour-strip-wrap {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.3rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.32rem 0.45rem;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .toplist-app .tl-hour-strip {
+    order: -1;
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .toplist-app .tl-play-btn {
+    padding: 0.18rem 0.52rem;
+    font-size: 0.72rem;
   }
 
   .toplist-app .tl-compare-badge {
-    justify-self: start;
     font-size: 0.7rem;
-    padding: 0.12rem 0.45rem;
+    padding: 0.14rem 0.48rem;
   }
 
   .tl-banner-stats {
@@ -2367,14 +2579,17 @@ html[data-user-color-scheme='dark'] .tl-toast {
 
   .toplist-app .tl-controls-right {
     width: 100%;
+    min-width: 0;
   }
 
   .toplist-app .tl-search-box {
     flex: 1 1 auto;
+    min-width: 0;
   }
 
   .toplist-app .tl-search-input {
     width: 100%;
+    min-width: 0;
   }
 
   .toplist-app .tl-floating-bar {
