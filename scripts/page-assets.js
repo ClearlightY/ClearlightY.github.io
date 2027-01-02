@@ -7,6 +7,7 @@ hexo.extend.filter.register('theme_inject', injects => {
 var __assetPath = String(page.path || '').replace(/^\\/+/, '');
 var __isToplist = /^toplist(\\/|$)/.test(__assetPath);
 var __isRecipes = /^recipes(\\/|$)/.test(__assetPath);
+var __isProfile = /^(links|about)(\\/|$)/.test(__assetPath);
 %>
 <% if (__isToplist) { %>
 <link rel="stylesheet" href="<%- url_for('/css/toplist.css') %>" data-page-asset="toplist">
@@ -19,6 +20,9 @@ var __isRecipes = /^recipes(\\/|$)/.test(__assetPath);
 <% } %>
 <% if (__isRecipes) { %>
 <link rel="stylesheet" href="<%- url_for('/css/recipes-page.css') %>" data-page-asset="recipes">
+<% } %>
+<% if (__isProfile) { %>
+<link rel="stylesheet" href="<%- url_for('/css/profile-pages.css') %>" data-page-asset="profile">
 <% } %>
 `);
 
