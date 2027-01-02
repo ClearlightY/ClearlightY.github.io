@@ -2768,3 +2768,118 @@ html[data-user-color-scheme='dark'] .tl-toast {
     animation: none !important;
   }
 }
+
+/* ==========================================================================
+   Monthly Domain Distribution Bar & Archive Search Category Chips
+   ========================================================================== */
+.toplist-app .tl-cat-stack {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  height: 11px;
+  border-radius: 999px;
+  overflow: hidden;
+  gap: 2px;
+  background: var(--tl-bg-subtle);
+  margin: 0.45rem 0 0.72rem;
+}
+
+.toplist-app .tl-cat-seg {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  min-width: 6px;
+  height: 100%;
+  background: var(--seg-col, var(--tl-accent));
+  cursor: pointer;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.toplist-app .tl-cat-seg:hover {
+  opacity: 0.85;
+}
+
+.toplist-app .tl-cat-seg.is-active {
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.85);
+}
+
+.toplist-app .tl-cat-seg--other {
+  background: var(--tl-border-strong);
+  cursor: default;
+}
+
+.toplist-app .tl-cat-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.36rem;
+}
+
+.toplist-app .tl-cat-dot {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  flex: 0 0 auto;
+}
+
+.toplist-app .tl-digest-item__title .tl-cat-tag {
+  margin-left: 0.35rem;
+  vertical-align: 1px;
+}
+
+.toplist-app .tl-side-card--history {
+  border-color: var(--tl-new-border);
+  background: linear-gradient(135deg, var(--tl-bg-card), var(--tl-new-bg));
+}
+
+.tl-portal-root .tl-arch-cats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.32rem;
+  margin-top: 0.58rem;
+}
+
+.tl-portal-root .tl-arch-cats:empty {
+  display: none;
+}
+
+.tl-portal-root .tl-arch-cats .tl-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.56rem;
+  border-radius: 999px;
+  border: 1px solid var(--tl-border);
+  background: var(--tl-bg-card);
+  color: var(--tl-text-sec);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.tl-portal-root .tl-arch-cats .tl-pill:hover {
+  border-color: var(--tl-accent-border);
+  color: var(--tl-text);
+}
+
+.tl-portal-root .tl-arch-cats .tl-pill.is-active {
+  background: var(--tl-accent-bg);
+  border-color: var(--tl-accent);
+  color: var(--tl-accent);
+}
+
+.tl-portal-root .tl-archive-hit__title .tl-cat-tag {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 0.35rem;
+  padding: 0.04rem 0.36rem;
+  border-radius: 5px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  background: var(--tl-accent-bg);
+  color: var(--tl-accent);
+  vertical-align: 1px;
+}

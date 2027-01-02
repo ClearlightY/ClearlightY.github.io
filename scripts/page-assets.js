@@ -10,6 +10,12 @@ var __isRecipes = /^recipes(\\/|$)/.test(__assetPath);
 %>
 <% if (__isToplist) { %>
 <link rel="stylesheet" href="<%- url_for('/css/toplist.css') %>" data-page-asset="toplist">
+<link rel="manifest" href="<%- url_for('/toplist/manifest.webmanifest') %>" data-page-asset="toplist">
+<meta name="theme-color" content="#2f4154">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="微博热搜">
+<link rel="apple-touch-icon" href="<%- url_for('/img/toplist-icon-192.png') %>">
 <% } %>
 <% if (__isRecipes) { %>
 <link rel="stylesheet" href="<%- url_for('/css/recipes-page.css') %>" data-page-asset="recipes">

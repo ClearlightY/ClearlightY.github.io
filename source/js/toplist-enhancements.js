@@ -36,6 +36,7 @@
     compareRightDate: '',
     compareRightHour: '',
     monthlyKey: '',
+    monthlyCategory: '',
     monthlySeq: 0,
     prefs: { watchlist: [], mutelist: [], sort: 'rank', hideAds: false, density: 'comfortable' },
     prefsVersion: 0,
@@ -390,10 +391,21 @@
     });
   }
 
+  function registerToplistSw() {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    var loc = window.location;
+    var allowed = loc.protocol === 'https:' || loc.hostname === 'localhost' || loc.hostname === '127.0.0.1';
+    if (!allowed) return;
+    var swUrl = String(appState.indexUrl || '/toplist/index.json').replace(/[^/]+$/, 'sw.js');
+    var scopeUrl = String(appState.indexUrl || '/toplist/index.json').replace(/[^/]+$/, '');
+    navigator.serviceWorker.register(swUrl, { scope: scopeUrl }).catch(function() {});
+  }
+
   function scheduleIdlePrefetch() {
     var run = function() {
       if (!appState.root) return;
       prefetchRecentBundle();
+      registerToplistSw();
     };
     if (typeof window.requestIdleCallback === 'function') {
       window.requestIdleCallback(run, { timeout: 1200 });
@@ -407,7 +419,11 @@
       return Promise.resolve(appState.searchCache[monthKey]);
     }
     var base = String(appState.searchBase || '/toplist/search/').replace(/\/?$/, '/');
-    var url = base + encodeURIComponent(monthKey) + '.json';
+    var latestMonth = appState.index && appState.index.months && appState.index.months[0] ? appState.index.months[0] : '';
+    var ver = monthKey === latestMonth
+      ? ('?v=3&h=' + (appState.index ? (appState.index.totalHours || 0) : 0))
+      : '?v=3';
+    var url = base + encodeURIComponent(monthKey) + '.json' + ver;
     return fetch(url, { credentials: 'same-origin' })
       .then(function(res) {
         if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -1454,6 +1470,33 @@
       ? (snap.hour + ' \u603b\u70ed\u5ea6 ' + formatHeatShort(activeActivityPt.totalHeat) + (snap.hasBaseline ? (' \u00b7 NEW ' + snap.stats.new) : ''))
       : '\u70b9\u51fb\u67f1\u6761\u5207\u6362\u65f6\u6bb5';
 
+    var weeklyTop = (appState.index && Array.isArray(appState.index.weeklyTop)) ? appState.index.weeklyTop.slice(0, 3) : [];
+    var weeklySideHtml = weeklyTop.length
+      ? '<div class="tl-side-card"><div class="tl-side-card__head"><h3 class="tl-side-card__title">\u8fd1 7 \u65e5\u5e38\u9752 Top 3</h3><button type="button" class="tl-link-btn" data-action="set-view" data-view="monthly">\u6708\u5ea6\u603b\u89c8</button></div><ul class="tl-side-list">' +
+        weeklyTop.map(function(w) {
+          var wTitle = w[0] || '';
+          var wHours = Number(w[1]) || 0;
+          var wDays = Number(w[2]) || 1;
+          var wDate = w[4] || '';
+          var wHour = w[5] || '';
+          return '<li class="tl-side-item" data-action="open-weekly-topic" data-title="' + esc(wTitle) + '" data-peak-date="' + esc(wDate) + '" data-peak-hour="' + esc(wHour) + '"><span class="tl-side-item__title">' + esc(wTitle) + '</span><span class="tl-side-item__tag">' + wHours + 'h \u00b7 ' + wDays + '\u5929</span></li>';
+        }).join('') +
+      '</ul></div>'
+      : '';
+
+    var curMd = dayData.d ? dayData.d.slice(5) : '';
+    var curYr = dayData.d ? dayData.d.slice(0, 4) : '';
+    var sameMdDays = (curMd && appState.index && Array.isArray(appState.index.days))
+      ? appState.index.days.filter(function(d) { return d.d && d.d.slice(5) === curMd && d.d.slice(0, 4) !== curYr; })
+      : [];
+    var historyTodayHtml = sameMdDays.length
+      ? '<div class="tl-side-card tl-side-card--history"><div class="tl-side-card__head"><h3 class="tl-side-card__title">\u5386\u53f2\u4e0a\u7684\u4eca\u5929</h3><span class="tl-side-card__sub">' + esc(curMd) + '</span></div><ul class="tl-side-list">' +
+        sameMdDays.slice(0, 3).map(function(hd) {
+          return '<li class="tl-side-item" data-action="jump-history-day" data-date="' + esc(hd.d) + '"><span class="tl-side-item__title">' + esc(hd.top || hd.d) + '</span><span class="tl-side-item__tag">' + esc(hd.d.slice(0, 4)) + '\u5e74</span></li>';
+        }).join('') +
+      '</ul></div>'
+      : '';
+
     var sidebarHtml =
       '<div class="tl-side-card">' +
         '<div class="tl-side-card__head"><h3 class="tl-side-card__title">\u5f53\u65e5\u70ed\u5ea6\u6ce2\u52a8</h3><span class="tl-side-card__sub tl-side-card__sub--stat">' + esc(chartMetaText) + '</span></div>' +
@@ -1463,6 +1506,8 @@
         '<div class="tl-side-card__head"><h3 class="tl-side-card__title">\u5f53\u65e5\u9738\u699c Top 5</h3><button type="button" class="tl-link-btn" data-action="set-view" data-view="digest">\u5b8c\u6574\u7cbe\u534e</button></div>' +
         '<ul class="tl-side-list">' + domItemsHtml + '</ul>' +
       '</div>' +
+      weeklySideHtml +
+      historyTodayHtml +
       dropSideHtml +
       watchCardHtml;
 
@@ -1773,12 +1818,17 @@
       body.innerHTML = '<div class="tl-digest">' + barHtml + '<div class="tl-empty-state">\u6b63\u5728\u805a\u5408 ' + esc(curMonth) + ' \u6708\u5ea6\u6570\u636e...</div></div>';
     }
 
+    var MONTHLY_CAT_PALETTE = ['#3b82f6', '#f97316', '#10b981', '#8b5cf6', '#ec4899', '#06b6d4', '#eab308', '#ef4444'];
+
     fetchSearchMonth(curMonth).then(function(mData) {
       if (seq !== appState.monthlySeq || appState.view !== 'monthly') return;
+      var catsDict = (mData && Array.isArray(mData.cats)) ? mData.cats : [];
+      var catCounts = (mData && Array.isArray(mData.catCounts)) ? mData.catCounts : [];
       var records = (mData && Array.isArray(mData.t) ? mData.t : []).map(function(r) {
         var fd = Number(r[4]) || 1;
         var ld = Number(r[5]) || fd;
         var spanDays = Math.max(1, ld - fd + 1);
+        var catName = (typeof r[8] === 'number' && catsDict[r[8]]) ? catsDict[r[8]] : '';
         return {
           title: r[0] || '',
           bestRank: Number(r[1]) || 50,
@@ -1788,21 +1838,31 @@
           lastDay: curMonth + '-' + (r[5] || '01'),
           spanDays: spanDays,
           peakDay: curMonth + '-' + (r[6] || '01'),
-          peakHour: r[7] ? (r[7] + ':00') : ''
+          peakHour: r[7] ? (r[7] + ':00') : '',
+          cat: catName
         };
       });
 
-      var topDominant = records.slice().sort(function(a, b) {
+      if (appState.monthlyCategory && catsDict.indexOf(appState.monthlyCategory) === -1) {
+        appState.monthlyCategory = '';
+      }
+
+      var activeCat = appState.monthlyCategory || '';
+      var activeRecords = activeCat
+        ? records.filter(function(r) { return r.cat === activeCat; })
+        : records;
+
+      var topDominant = activeRecords.slice().sort(function(a, b) {
         return b.hoursCount - a.hoursCount || a.bestRank - b.bestRank || b.maxHeat - a.maxHeat;
       }).slice(0, 10);
 
-      var topPeak = records.slice().sort(function(a, b) {
+      var topPeak = activeRecords.slice().sort(function(a, b) {
         return b.maxHeat - a.maxHeat || a.bestRank - b.bestRank;
       }).slice(0, 10);
 
-      var multiDayPool = records.filter(function(r) { return r.spanDays >= 2; });
+      var multiDayPool = activeRecords.filter(function(r) { return r.spanDays >= 2; });
       var col3IsMultiDay = multiDayPool.length >= 3;
-      var topCol3 = (col3IsMultiDay ? multiDayPool : records).slice().sort(function(a, b) {
+      var topCol3 = (col3IsMultiDay ? multiDayPool : activeRecords).slice().sort(function(a, b) {
         if (col3IsMultiDay && b.spanDays !== a.spanDays) return b.spanDays - a.spanDays;
         return a.bestRank - b.bestRank || b.hoursCount - a.hoursCount || b.maxHeat - a.maxHeat;
       }).slice(0, 10);
@@ -1812,10 +1872,51 @@
       var kpisHtml =
         '<div class="tl-kpi-grid">' +
           '<div class="tl-kpi-card"><span class="tl-kpi-card__label">\u672c\u6708\u6536\u5f55</span><strong class="tl-kpi-card__value">' + monthDays.length + ' \u5929</strong><span class="tl-kpi-card__note">\u5171 ' + totalHoursInMonth + ' \u4e2a\u5c0f\u65f6\u5feb\u7167</span></div>' +
-          '<div class="tl-kpi-card"><span class="tl-kpi-card__label">\u672c\u6708\u72ec\u7acb\u8bdd\u9898</span><strong class="tl-kpi-card__value">' + formatHeat(records.length) + ' \u6761</strong><span class="tl-kpi-card__note">\u53bb\u91cd\u7d2f\u8ba1\u4e0a\u699c\u8bdd\u9898</span></div>' +
+          '<div class="tl-kpi-card"><span class="tl-kpi-card__label">' + (activeCat ? ('\u9886\u57df\u8bdd\u9898 \u00b7 ' + esc(activeCat)) : '\u672c\u6708\u72ec\u7acb\u8bdd\u9898') + '</span><strong class="tl-kpi-card__value">' + formatHeat(activeRecords.length) + ' \u6761</strong><span class="tl-kpi-card__note">' + (activeCat ? ('\u5360\u5168\u6708 ' + (records.length ? (activeRecords.length / records.length * 100).toFixed(1) : '0') + '%') : '\u53bb\u91cd\u7d2f\u8ba1\u4e0a\u699c\u8bdd\u9898') + '</span></div>' +
           '<div class="tl-kpi-card"><span class="tl-kpi-card__label">\u672c\u6708\u5cf0\u503c\u70ed\u5ea6</span><strong class="tl-kpi-card__value">' + esc(peakRec ? formatHeatShort(peakRec.maxHeat) : '--') + '</strong><span class="tl-kpi-card__note">' + esc(peakRec ? peakRec.title : '') + '</span></div>' +
           '<div class="tl-kpi-card"><span class="tl-kpi-card__label">\u6700\u70ed\u65e5\u671f</span><strong class="tl-kpi-card__value">' + esc(hottestDay ? hottestDay.d.slice(5) : '--') + '</strong><span class="tl-kpi-card__note">' + esc(hottestDay ? (formatHeatShort(hottestDay.m) + ' \u00b7 ' + (hottestDay.top || '')) : '') + '</span></div>' +
         '</div>';
+
+      var catDistHtml = '';
+      if (catsDict.length && catCounts.length) {
+        var totalClassified = 0;
+        for (var ci = 0; ci < catCounts.length; ci++) totalClassified += (Number(catCounts[ci]) || 0);
+        if (totalClassified > 0) {
+          var topSlice = Math.min(8, catsDict.length);
+          var shownSum = 0;
+          var segs = [];
+          for (var si = 0; si < topSlice; si++) {
+            var cnt = Number(catCounts[si]) || 0;
+            shownSum += cnt;
+            var pct = (cnt / totalClassified * 100);
+            var col = MONTHLY_CAT_PALETTE[si % MONTHLY_CAT_PALETTE.length];
+            var isSel = activeCat === catsDict[si];
+            segs.push('<button type="button" class="tl-cat-seg' + (isSel ? ' is-active' : '') + '" style="width:' + pct.toFixed(2) + '%;--seg-col:' + col + '" data-action="monthly-pick-cat" data-mcat="' + esc(catsDict[si]) + '" title="' + esc(catsDict[si]) + ' \u00b7 ' + formatHeat(cnt) + ' \u6761 (' + pct.toFixed(1) + '%)" aria-label="' + esc(catsDict[si]) + ' ' + pct.toFixed(1) + '%"></button>');
+          }
+          if (totalClassified > shownSum) {
+            var restPct = ((totalClassified - shownSum) / totalClassified * 100);
+            segs.push('<span class="tl-cat-seg tl-cat-seg--other" style="width:' + restPct.toFixed(2) + '%" title="\u5176\u4ed6\u9886\u57df \u00b7 ' + formatHeat(totalClassified - shownSum) + ' \u6761 (' + restPct.toFixed(1) + '%)"></span>');
+          }
+
+          var legendBtns = ['<button type="button" class="tl-pill' + (!activeCat ? ' is-active' : '') + '" data-action="monthly-pick-cat" data-mcat="">\u5168\u90e8 <span class="tl-pill__n">' + formatHeat(records.length) + '</span></button>'];
+          var pillLimit = Math.min(10, catsDict.length);
+          for (var pi = 0; pi < pillLimit; pi++) {
+            var pCat = catsDict[pi];
+            var pCnt = Number(catCounts[pi]) || 0;
+            var pPct = Math.round(pCnt / totalClassified * 100);
+            var dotCol = pi < 8 ? MONTHLY_CAT_PALETTE[pi % MONTHLY_CAT_PALETTE.length] : '#94a3b8';
+            var pAct = activeCat === pCat;
+            legendBtns.push('<button type="button" class="tl-pill' + (pAct ? ' is-active' : '') + '" data-action="monthly-pick-cat" data-mcat="' + esc(pCat) + '"><span class="tl-cat-dot" style="background:' + dotCol + '" aria-hidden="true"></span>' + esc(pCat) + ' <span class="tl-pill__n">' + pPct + '%</span></button>');
+          }
+
+          catDistHtml =
+            '<div class="tl-chart-card tl-cat-dist-card">' +
+              '<div class="tl-chart-card__head"><h3 class="tl-chart-card__title">\u672c\u6708\u9886\u57df\u5206\u5e03</h3><span class="tl-chart-card__sub">' + (activeCat ? ('\u5df2\u7b5b\u9009\uff1a' + esc(activeCat) + ' \u00b7 \u518d\u6b21\u70b9\u51fb\u53d6\u6d88') : ('\u5df2\u5f52\u7c7b ' + formatHeat(totalClassified) + ' / ' + formatHeat(records.length) + ' \u6761 \u00b7 \u70b9\u51fb\u9886\u57df\u7b5b\u9009\u4e0b\u65b9\u699c\u5355')) + '</span></div>' +
+              '<div class="tl-cat-stack" role="group" aria-label="\u672c\u6708\u9886\u57df\u5360\u6bd4\u6761">' + segs.join('') + '</div>' +
+              '<div class="tl-cat-legend">' + legendBtns.join('') + '</div>' +
+            '</div>';
+        }
+      }
 
       var chartHtml = monthDays.length >= 3
         ? '<div class="tl-chart-card">' +
@@ -1825,13 +1926,15 @@
         : '';
 
       function buildMonthlyItem(item, idx, rightHtml, subText) {
+        var catChip = (!activeCat && item.cat) ? ' <span class="tl-cat-tag">' + esc(item.cat) + '</span>' : '';
         return '<div class="tl-digest-item" data-action="jump-topic-from-monthly" data-month-jump-date="' + esc(item.peakDay) + '" data-month-jump-hour="' + esc(item.peakHour) + '" data-title="' + esc(item.title) + '">' +
           '<span class="tl-digest-rank">' + (idx + 1) + '</span>' +
-          '<div class="tl-digest-item__body"><div class="tl-digest-item__title">' + esc(item.title) + '</div><div class="tl-digest-item__sub">' + esc(subText) + '</div></div>' +
+          '<div class="tl-digest-item__body"><div class="tl-digest-item__title">' + esc(item.title) + catChip + '</div><div class="tl-digest-item__sub">' + esc(subText) + '</div></div>' +
           rightHtml +
         '</div>';
       }
 
+      var catSuffix = activeCat ? (' \u00b7 ' + esc(activeCat)) : '';
       var col1Html = topDominant.map(function(t, idx) {
         var spanTxt = t.spanDays > 1 ? (' \u00b7 ' + t.firstDay.slice(5) + '~' + t.lastDay.slice(5)) : (' \u00b7 ' + t.peakDay.slice(5));
         return buildMonthlyItem(t, idx, '<span class="tl-trend tl-trend--new">' + t.hoursCount + 'h</span>', '\u6700\u9ad8 #' + t.bestRank + spanTxt);
@@ -1841,7 +1944,7 @@
         return buildMonthlyItem(t, idx, '<span class="tl-heat">' + esc(formatHeatShort(t.maxHeat)) + '</span>', t.peakDay.slice(5) + ' ' + t.peakHour + ' \u00b7 \u6700\u9ad8 #' + t.bestRank);
       }).join('');
 
-      var col3Title = col3IsMultiDay ? '\ud83d\udcc5 \u672c\u6708\u8de8\u65e5\u957f\u5c3e Top 10' : '\u2b50 \u672c\u6708\u9ad8\u6392\u540d\u7cbe\u9009 Top 10';
+      var col3Title = (col3IsMultiDay ? '\ud83d\udcc5 \u672c\u6708\u8de8\u65e5\u957f\u5c3e Top 10' : '\u2b50 \u672c\u6708\u9ad8\u6392\u540d\u7cbe\u9009 Top 10') + catSuffix;
       var col3Html = topCol3.map(function(t, idx) {
         var badge = col3IsMultiDay
           ? '<span class="tl-trend tl-trend--up">\u8de8 ' + t.spanDays + ' \u5929</span>'
@@ -1856,10 +1959,11 @@
         '<div class="tl-digest">' +
           barHtml +
           kpisHtml +
+          catDistHtml +
           chartHtml +
           '<div class="tl-digest-cols">' +
-            '<section class="tl-digest-card"><h3 class="tl-digest-card__title">\ud83c\udfc6 \u672c\u6708\u9738\u699c\u738b Top 10</h3>' + col1Html + '</section>' +
-            '<section class="tl-digest-card"><h3 class="tl-digest-card__title">\ud83d\udd25 \u672c\u6708\u7206\u70b9\u5dc5\u5cf0 Top 10</h3>' + col2Html + '</section>' +
+            '<section class="tl-digest-card"><h3 class="tl-digest-card__title">\ud83c\udfc6 \u672c\u6708\u9738\u699c\u738b Top 10' + catSuffix + '</h3>' + col1Html + '</section>' +
+            '<section class="tl-digest-card"><h3 class="tl-digest-card__title">\ud83d\udd25 \u672c\u6708\u7206\u70b9\u5dc5\u5cf0 Top 10' + catSuffix + '</h3>' + col2Html + '</section>' +
             '<section class="tl-digest-card"><h3 class="tl-digest-card__title">' + col3Title + '</h3>' + col3Html + '</section>' +
           '</div>' +
         '</div>';
@@ -2314,8 +2418,9 @@
       '<div class="tl-modal__body">' +
         '<div class="tl-archive-input-wrap">' +
           '<svg class="tl-ico" viewBox="0 0 24 24"><path d="M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13Zm0-1.5a8 8 0 1 0 4.95 14.28l4.13 4.14a.75.75 0 1 0 1.06-1.06l-4.14-4.13A8 8 0 0 0 10.5 2.5Z" fill="currentColor"/></svg>' +
-          '<input type="search" class="tl-archive-input" data-arch-input placeholder="\u8f93\u5165\u5173\u952e\u8bcd\uff08\u5982\uff1aAI\u3001Claude\u3001iPhone\u3001A\u80a1\u3001\u8de8\u5e74\uff09..." autocomplete="off" spellcheck="false">' +
+          '<input type="search" class="tl-archive-input" data-arch-input placeholder="\u8f93\u5165\u5173\u952e\u8bcd\uff08\u5982\uff1aAI\u3001Claude\u3001iPhone\u3001A\u80a1\uff09\u6216\u76f4\u63a5\u70b9\u9009\u4e0b\u65b9\u9886\u57df..." autocomplete="off" spellcheck="false">' +
         '</div>' +
+        '<div class="tl-arch-cats" data-arch-cats></div>' +
         '<div class="tl-archive-status">' +
           '<span data-arch-status>\u6b63\u5728\u52a0\u8f7d\u6700\u8fd1\u6708\u4efd\u7d22\u5f15...</span>' +
           '<button type="button" class="tl-link-btn" data-arch-load-all>\u52a0\u8f7d\u5168\u90e8 ' + months.length + ' \u4e2a\u6708\u5386\u53f2</button>' +
@@ -2324,22 +2429,48 @@
       '</div>';
 
     var inputEl = modal.querySelector('[data-arch-input]');
+    var catsEl = modal.querySelector('[data-arch-cats]');
     var statusEl = modal.querySelector('[data-arch-status]');
     var loadAllBtn = modal.querySelector('[data-arch-load-all]');
     var resultsEl = modal.querySelector('[data-arch-results]');
     var loadingAll = false;
+    var selectedCat = '';
 
     function loadedMonthCount() {
       return months.filter(function(m) { return !!appState.searchCache[m]; }).length;
     }
 
+    function renderArchiveCats() {
+      if (!catsEl) return;
+      var totals = {};
+      for (var i = 0; i < months.length; i++) {
+        var mData = appState.searchCache[months[i]];
+        if (!mData || !Array.isArray(mData.cats) || !Array.isArray(mData.catCounts)) continue;
+        for (var j = 0; j < mData.cats.length; j++) {
+          var cname = mData.cats[j];
+          totals[cname] = (totals[cname] || 0) + (Number(mData.catCounts[j]) || 0);
+        }
+      }
+      var list = Object.keys(totals).sort(function(a, b) { return totals[b] - totals[a]; }).slice(0, 12);
+      if (!list.length) {
+        catsEl.innerHTML = '';
+        return;
+      }
+      var html = '<button type="button" class="tl-pill' + (!selectedCat ? ' is-active' : '') + '" data-arch-cat="">\u5168\u90e8\u9886\u57df</button>' +
+        list.map(function(c) {
+          return '<button type="button" class="tl-pill' + (selectedCat === c ? ' is-active' : '') + '" data-arch-cat="' + esc(c) + '">' + esc(c) + '</button>';
+        }).join('');
+      catsEl.innerHTML = html;
+    }
+
     function updateStatusAndSearch() {
       var loaded = loadedMonthCount();
       if (loadAllBtn) loadAllBtn.hidden = loaded >= months.length;
+      renderArchiveCats();
       var q = String(inputEl.value || '').trim().toLowerCase();
-      if (!q) {
-        statusEl.textContent = '\u5df2\u52a0\u8f7d ' + loaded + ' / ' + months.length + ' \u4e2a\u6708\u7d22\u5f15\uff0c\u8f93\u5165\u5173\u952e\u8bcd\u5f00\u59cb\u68c0\u7d22';
-        resultsEl.innerHTML = '<div class="tl-empty-state">\u652f\u6301\u641c\u7d22\u4efb\u610f\u5386\u53f2\u8bdd\u9898\uff0c\u70b9\u51fb\u7ed3\u679c\u53ef\u76f4\u8fbe\u5f53\u65f6\u7684\u699c\u5355\u73b0\u573a</div>';
+      if (!q && !selectedCat) {
+        statusEl.textContent = '\u5df2\u52a0\u8f7d ' + loaded + ' / ' + months.length + ' \u4e2a\u6708\u7d22\u5f15\uff0c\u8f93\u5165\u5173\u952e\u8bcd\u6216\u70b9\u9009\u9886\u57df\u5f00\u59cb\u68c0\u7d22';
+        resultsEl.innerHTML = '<div class="tl-empty-state">\u652f\u6301\u6309\u5173\u952e\u8bcd\u6216\u9886\u57df\u68c0\u7d22\u5386\u53f2\u8bdd\u9898\uff0c\u70b9\u51fb\u7ed3\u679c\u53ef\u76f4\u8fbe\u5f53\u65f6\u7684\u699c\u5355\u73b0\u573a</div>';
         return;
       }
 
@@ -2348,42 +2479,51 @@
         var mKey = months[i];
         var mData = appState.searchCache[mKey];
         if (!mData || !mData.t) continue;
+        var mCats = Array.isArray(mData.cats) ? mData.cats : [];
         for (var j = 0; j < mData.t.length; j++) {
-          var row = mData.t[j]; // [title, bestRank, maxHeat, hoursCount, firstDay, lastDay, peakDay, peakHour]
-          if (row[0].toLowerCase().indexOf(q) !== -1) {
-            hits.push({
-              month: mKey,
-              title: row[0],
-              bestRank: row[1],
-              maxHeat: row[2],
-              hoursCount: row[3],
-              firstDate: mKey + '-' + row[4],
-              lastDate: mKey + '-' + row[5],
-              peakDate: mKey + '-' + row[6],
-              peakHour: row[7] + ':00'
-            });
-          }
+          var row = mData.t[j]; // [title, bestRank, maxHeat, hoursCount, firstDay, lastDay, peakDay, peakHour, catIdx?]
+          var rowCat = (typeof row[8] === 'number' && mCats[row[8]]) ? mCats[row[8]] : '';
+          if (selectedCat && rowCat !== selectedCat) continue;
+          if (q && row[0].toLowerCase().indexOf(q) === -1) continue;
+          hits.push({
+            month: mKey,
+            title: row[0],
+            bestRank: row[1],
+            maxHeat: row[2],
+            hoursCount: row[3],
+            firstDate: mKey + '-' + row[4],
+            lastDate: mKey + '-' + row[5],
+            peakDate: mKey + '-' + row[6],
+            peakHour: row[7] + ':00',
+            cat: rowCat
+          });
         }
       }
 
       hits.sort(function(a, b) {
+        if (!q && selectedCat) {
+          if (b.maxHeat !== a.maxHeat) return b.maxHeat - a.maxHeat;
+          return b.peakDate.localeCompare(a.peakDate);
+        }
         if (b.peakDate !== a.peakDate) return b.peakDate.localeCompare(a.peakDate);
         return b.maxHeat - a.maxHeat;
       });
 
-      statusEl.textContent = '\u5df2\u5728 ' + loaded + ' / ' + months.length + ' \u4e2a\u6708\u4e2d\u627e\u5230 ' + hits.length + ' \u6761\u8bb0\u5f55' + (hits.length > 60 ? '\uff08\u5c55\u793a\u6700\u65b0 60 \u6761\uff09' : '');
+      var scopeNote = selectedCat ? ('\uff08' + selectedCat + '\uff09') : '';
+      statusEl.textContent = '\u5df2\u5728 ' + loaded + ' / ' + months.length + ' \u4e2a\u6708\u4e2d\u627e\u5230 ' + formatHeat(hits.length) + ' \u6761\u8bb0\u5f55' + scopeNote + (hits.length > 60 ? (!q ? '\uff08\u6309\u5cf0\u503c\u70ed\u5ea6\u5c55\u793a Top 60\uff09' : '\uff08\u5c55\u793a\u6700\u65b0 60 \u6761\uff09') : '');
 
       if (!hits.length) {
-        resultsEl.innerHTML = '<div class="tl-empty-state">\u5df2\u52a0\u8f7d\u6708\u4efd\u4e2d\u672a\u627e\u5230\u201c' + esc(q) + '\u201d' + (loaded < months.length ? '\uff0c\u53ef\u70b9\u51fb\u53f3\u4e0a\u89d2\u52a0\u8f7d\u5168\u90e8\u5386\u53f2\u6708\u4efd' : '') + '</div>';
+        resultsEl.innerHTML = '<div class="tl-empty-state">\u5df2\u52a0\u8f7d\u6708\u4efd\u4e2d\u672a\u627e\u5230\u5339\u914d\u8bb0\u5f55' + (loaded < months.length ? '\uff0c\u53ef\u70b9\u51fb\u53f3\u4e0a\u89d2\u52a0\u8f7d\u5168\u90e8\u5386\u53f2\u6708\u4efd' : '') + '</div>';
         return;
       }
 
-      var safeQRe = new RegExp('(' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig');
+      var safeQRe = q ? new RegExp('(' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig') : null;
       resultsEl.innerHTML = hits.slice(0, 60).map(function(h) {
-        var highlighted = esc(h.title).replace(safeQRe, '<mark>$1</mark>');
+        var highlighted = safeQRe ? esc(h.title).replace(safeQRe, '<mark>$1</mark>') : esc(h.title);
+        var catChip = h.cat ? ' <span class="tl-cat-tag">' + esc(h.cat) + '</span>' : '';
         var range = h.firstDate === h.lastDate ? h.firstDate : (h.firstDate + ' ~ ' + h.lastDate.slice(5));
         return '<button type="button" class="tl-archive-hit" data-arch-jump-date="' + esc(h.peakDate) + '" data-arch-jump-hour="' + esc(h.peakHour) + '" data-arch-jump-title="' + esc(h.title) + '">' +
-          '<div class="tl-archive-hit__title">' + highlighted + '</div>' +
+          '<div class="tl-archive-hit__title">' + highlighted + catChip + '</div>' +
           '<div class="tl-archive-hit__meta">' +
             '<span>\u65e5\u671f\uff1a' + esc(range) + '</span>' +
             '<span>\u6700\u9ad8 #' + h.bestRank + '</span>' +
@@ -2402,6 +2542,13 @@
 
     modal.addEventListener('click', function(e) {
       if (e.target.closest('[data-arch-close]')) { closeOverlay(); return; }
+      var catBtn = e.target.closest('[data-arch-cat]');
+      if (catBtn) {
+        var nextCat = catBtn.getAttribute('data-arch-cat') || '';
+        selectedCat = selectedCat === nextCat ? '' : nextCat;
+        updateStatusAndSearch();
+        return;
+      }
       if (e.target.closest('[data-arch-load-all]') && !loadingAll) {
         loadingAll = true;
         statusEl.textContent = '\u6b63\u5728\u52a0\u8f7d\u5168\u90e8 ' + months.length + ' \u4e2a\u6708\u7d22\u5f15...';
@@ -2790,8 +2937,14 @@
     var dayData = appState.dayCache[appState.currentDate];
     if (appState.view === 'monthly' && appState.monthlyKey) {
       var mk = appState.monthlyKey;
+      var mCat = appState.monthlyCategory || '';
       return fetchSearchMonth(mk).then(function(mData) {
-        var recs = (mData && Array.isArray(mData.t) ? mData.t : []).slice().sort(function(a, b) {
+        var catsDict = (mData && Array.isArray(mData.cats)) ? mData.cats : [];
+        var catCounts = (mData && Array.isArray(mData.catCounts)) ? mData.catCounts : [];
+        var allRecs = (mData && Array.isArray(mData.t) ? mData.t : []);
+        var recs = (mCat ? allRecs.filter(function(r) {
+          return typeof r[8] === 'number' && catsDict[r[8]] === mCat;
+        }) : allRecs).slice().sort(function(a, b) {
           return (Number(b[2]) || 0) - (Number(a[2]) || 0) || (Number(a[1]) || 50) - (Number(b[1]) || 50);
         });
         var top10 = recs.slice(0, 10).map(function(r, idx) {
@@ -2804,11 +2957,23 @@
           };
         });
         if (!top10.length) return null;
+        var topShareText = '';
+        if (!mCat && catsDict.length && catCounts.length) {
+          var clsTotal = 0;
+          for (var cti = 0; cti < catCounts.length; cti++) clsTotal += (Number(catCounts[cti]) || 0);
+          if (clsTotal > 0) {
+            var shareParts = [];
+            for (var si = 0; si < Math.min(3, catsDict.length); si++) {
+              shareParts.push(catsDict[si] + ' ' + Math.round((Number(catCounts[si]) || 0) / clsTotal * 100) + '%');
+            }
+            topShareText = ' \u00b7 ' + shareParts.join(' / ');
+          }
+        }
         return {
-          filename: 'weibo_toplist_monthly_' + mk + '.png',
-          title: '\u5fae\u535a\u70ed\u641c \u00b7 \u6708\u5ea6\u7206\u70b9 TOP10',
-          badgeText: mk + ' \u6708\u5ea6\u603b\u89c8',
-          subtitle: '\u672c\u6708\u72ec\u7acb\u8bdd\u9898 ' + formatHeat(recs.length) + ' \u6761 \u00b7 \u5cf0\u503c ' + formatHeatShort(top10[0].heat),
+          filename: 'weibo_toplist_monthly_' + mk + (mCat ? ('_' + mCat) : '') + '.png',
+          title: '\u5fae\u535a\u70ed\u641c \u00b7 \u6708\u5ea6\u7206\u70b9 TOP10' + (mCat ? (' \u00b7 ' + mCat) : ''),
+          badgeText: mk + (mCat ? (' \u00b7 ' + mCat) : ' \u6708\u5ea6\u603b\u89c8'),
+          subtitle: '\u672c\u6708\u72ec\u7acb\u8bdd\u9898 ' + formatHeat(recs.length) + ' \u6761' + topShareText,
           rows: top10
         };
       });
@@ -3446,13 +3611,46 @@
         var nextMIdx = curMIdx + Number(actionEl.getAttribute('data-delta') || 0);
         if (monthsList[nextMIdx]) {
           appState.monthlyKey = monthsList[nextMIdx];
+          appState.monthlyCategory = '';
           renderCurrent();
         }
       } else if (action === 'monthly-set') {
         var setM = actionEl.getAttribute('data-month');
         if (setM) {
           appState.monthlyKey = setM;
+          appState.monthlyCategory = '';
           renderCurrent();
+        }
+      } else if (action === 'monthly-pick-cat') {
+        var mCat = actionEl.getAttribute('data-mcat') || '';
+        appState.monthlyCategory = appState.monthlyCategory === mCat ? '' : mCat;
+        renderCurrent();
+      } else if (action === 'open-weekly-topic') {
+        var wTitle = actionEl.getAttribute('data-title') || '';
+        var wDate = actionEl.getAttribute('data-peak-date') || '';
+        var wHour = actionEl.getAttribute('data-peak-hour') || '';
+        var curDayObj = appState.dayCache[appState.currentDate];
+        var inCurrentDay = false;
+        if (curDayObj && curDayObj.hours) {
+          for (var wi = 0; wi < curDayObj.hours.length; wi++) {
+            if (curDayObj.hours[wi].e.some(function(row) { return row[0] === wTitle; })) {
+              inCurrentDay = true;
+              break;
+            }
+          }
+        }
+        if (inCurrentDay) {
+          openTrajectoryDrawer(wTitle);
+        } else if (wDate) {
+          appState.view = 'hourly';
+          appState.flashTitle = wTitle;
+          selectDate(wDate, wHour);
+        }
+      } else if (action === 'jump-history-day') {
+        var hDate = actionEl.getAttribute('data-date') || '';
+        if (hDate) {
+          appState.view = 'hourly';
+          selectDate(hDate);
         }
       } else if (action === 'jump-day-from-monthly') {
         var jDay = actionEl.getAttribute('data-mday-date');
@@ -3585,6 +3783,7 @@
         renderCurrent();
       } else if (t.matches('[data-action="monthly-pick"]')) {
         appState.monthlyKey = t.value;
+        appState.monthlyCategory = '';
         renderCurrent();
       } else if (t.matches('[data-action="cmp-right-hour"]')) {
         appState.compareRightHour = t.value;

@@ -8,6 +8,8 @@ const DAY_DATA_DIR = 'toplist/day-data';
 const SEARCH_INDEX_DIR = 'toplist/search';
 const INDEX_ROUTE = 'toplist/index.json';
 const RECENT_BUNDLE_ROUTE = 'toplist/recent-7d.json';
+const MANIFEST_ROUTE = 'toplist/manifest.webmanifest';
+const SW_ROUTE = 'toplist/sw.js';
 const RECENT_BUNDLE_DAYS = 7;
 const MAX_BASELINE_GAP_HOURS = 4;
 
@@ -278,6 +280,7 @@ function buildMonthlySearchIndices(items) {
       const rank = e.rank || (i + 1);
       const heat = e.heat || 0;
       const key = e.title;
+      const primaryCat = e.cat ? String(e.cat).split(/[,，、\/]+/)[0].trim() : '';
       let rec = topicMap.get(key);
       if (!rec) {
         rec = {
@@ -288,11 +291,13 @@ function buildMonthlySearchIndices(items) {
           firstDay: dayNum,
           lastDay: dayNum,
           peakDay: dayNum,
-          peakHour: hourStr
+          peakHour: hourStr,
+          cat: primaryCat
         };
         topicMap.set(key, rec);
       } else {
         rec.hoursCount += 1;
+        if (!rec.cat && primaryCat) rec.cat = primaryCat;
         if (dayNum < rec.firstDay) rec.firstDay = dayNum;
         if (dayNum > rec.lastDay) rec.lastDay = dayNum;
         if (rank < rec.bestRank || (rank === rec.bestRank && heat > rec.maxHeat)) {
@@ -309,29 +314,48 @@ function buildMonthlySearchIndices(items) {
 
   const months = Array.from(monthMaps.keys()).sort((a, b) => b.localeCompare(a));
   return months.map(monthKey => {
-    const records = Array.from(monthMaps.get(monthKey).values())
+    const rawValues = Array.from(monthMaps.get(monthKey).values());
+    const catCountMap = new Map();
+    for (const r of rawValues) {
+      if (r.cat) catCountMap.set(r.cat, (catCountMap.get(r.cat) || 0) + 1);
+    }
+    const sortedCats = Array.from(catCountMap.entries()).sort((a, b) => b[1] - a[1]);
+    const cats = sortedCats.map(pair => pair[0]);
+    const catCounts = sortedCats.map(pair => pair[1]);
+    const catIdxMap = new Map();
+    cats.forEach((c, idx) => catIdxMap.set(c, idx));
+
+    const records = rawValues
       .sort((a, b) => {
         if (b.maxHeat !== a.maxHeat) return b.maxHeat - a.maxHeat;
         if (a.bestRank !== b.bestRank) return a.bestRank - b.bestRank;
         return b.hoursCount - a.hoursCount;
       })
-      .map(r => [
-        r.title,
-        r.bestRank,
-        r.maxHeat,
-        r.hoursCount,
-        r.firstDay,
-        r.lastDay,
-        r.peakDay,
-        r.peakHour
-      ]);
+      .map(r => {
+        const tuple = [
+          r.title,
+          r.bestRank,
+          r.maxHeat,
+          r.hoursCount,
+          r.firstDay,
+          r.lastDay,
+          r.peakDay,
+          r.peakHour
+        ];
+        if (r.cat && catIdxMap.has(r.cat)) {
+          tuple.push(catIdxMap.get(r.cat));
+        }
+        return tuple;
+      });
 
     return {
       monthKey,
       routePath: `${SEARCH_INDEX_DIR}/${monthKey}.json`,
       payload: {
-        v: 2,
+        v: 3,
         m: monthKey,
+        cats,
+        catCounts,
         t: records
       }
     };
@@ -393,12 +417,61 @@ function buildToplistData(hexo) {
   });
 
   const monthlySearch = buildMonthlySearchIndices(items);
+
+  // Aggregate recent 7 days' longest-staying topics for instant sidebar insight
+  const weeklyMap = new Map();
+  for (const day of days.slice(0, 7)) {
+    for (const hourItem of day.rawDayItems) {
+      const hr = hourItem.hour ? `${hourItem.hour}:00` : '';
+      for (let idx = 0; idx < hourItem.entries.length; idx++) {
+        const e = hourItem.entries[idx];
+        const rank = e.rank || (idx + 1);
+        const heat = e.heat || 0;
+        const pCat = e.cat ? String(e.cat).split(/[,，、\/]+/)[0].trim() : '';
+        let rec = weeklyMap.get(e.title);
+        if (!rec) {
+          rec = {
+            title: e.title,
+            hoursCount: 1,
+            daysSet: new Set([day.dateKey]),
+            bestRank: rank,
+            maxHeat: heat,
+            peakDate: day.dateKey,
+            peakHour: hr,
+            cat: pCat
+          };
+          weeklyMap.set(e.title, rec);
+        } else {
+          rec.hoursCount += 1;
+          rec.daysSet.add(day.dateKey);
+          if (!rec.cat && pCat) rec.cat = pCat;
+          if (rank < rec.bestRank || (rank === rec.bestRank && heat > rec.maxHeat)) {
+            rec.bestRank = rank;
+            rec.peakDate = day.dateKey;
+            rec.peakHour = hr;
+          }
+          if (heat > rec.maxHeat) rec.maxHeat = heat;
+        }
+      }
+    }
+  }
+  const weeklyTop = Array.from(weeklyMap.values())
+    .sort((a, b) =>
+      b.hoursCount - a.hoursCount ||
+      b.daysSet.size - a.daysSet.size ||
+      a.bestRank - b.bestRank ||
+      b.maxHeat - a.maxHeat
+    )
+    .slice(0, 5)
+    .map(r => [r.title, r.hoursCount, r.daysSet.size, r.bestRank, r.peakDate, r.peakHour, r.cat || '']);
+
   const indexPayload = {
-    v: 2,
+    v: 3,
     generatedAt: items[0] && items[0].updatedAt ? items[0].updatedAt : '',
     totalDays: days.length,
     totalHours: items.length,
     months: monthlySearch.map(m => m.monthKey),
+    weeklyTop,
     days: days.map(d => ({
       d: d.dateKey,
       c: d.hourCount,
@@ -765,6 +838,84 @@ hexo.extend.generator.register('toplist-assets-and-data', function() {
       data: JSON.stringify(month.payload)
     });
   }
+
+  const toplistUrl = rootPath(this, 'toplist/');
+  const manifestPayload = {
+    id: toplistUrl,
+    name: '\u5fae\u535a\u70ed\u641c\u699c TOP50 \u00b7 \u5386\u53f2\u5f52\u6863',
+    short_name: '\u5fae\u535a\u70ed\u641c',
+    description: DEFAULT_DESCRIPTION,
+    start_url: toplistUrl,
+    scope: toplistUrl,
+    display: 'standalone',
+    background_color: '#f8fafc',
+    theme_color: '#2f4154',
+    lang: 'zh-CN',
+    icons: [
+      {
+        src: rootPath(this, 'img/toplist-icon-192.png'),
+        sizes: '192x192',
+        type: 'image/png',
+        purpose: 'any maskable'
+      },
+      {
+        src: rootPath(this, 'img/toplist-icon-512.png'),
+        sizes: '512x512',
+        type: 'image/png',
+        purpose: 'any maskable'
+      }
+    ]
+  };
+  routes.push({
+    path: MANIFEST_ROUTE,
+    data: JSON.stringify(manifestPayload, null, 2)
+  });
+
+  const swSource = `/* Scoped PWA Service Worker for /toplist/ (Network-First + Offline Shell) */
+const SHELL_CACHE = 'toplist-sw-shell-v1';
+const SHELL_PREFIXES = [${JSON.stringify(toplistUrl)}, ${JSON.stringify(rootPath(this, 'css/toplist.css'))}, ${JSON.stringify(rootPath(this, 'js/toplist-enhancements.js'))}, ${JSON.stringify(rootPath(this, 'img/toplist-icon-192.png'))}];
+
+self.addEventListener('install', event => {
+  event.waitUntil(self.skipWaiting());
+});
+
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    caches.keys().then(keys =>
+      Promise.all(
+        keys
+          .filter(k => k.startsWith('toplist-sw-shell-') && k !== SHELL_CACHE)
+          .map(k => caches.delete(k))
+      )
+    ).then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', event => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  if (!SHELL_PREFIXES.some(p => url.pathname.startsWith(p))) return;
+
+  // Network-First so fresh hourly data always wins when online, falling back to cache offline.
+  event.respondWith(
+    fetch(req)
+      .then(res => {
+        if (res && res.ok && res.type === 'basic') {
+          const clone = res.clone();
+          caches.open(SHELL_CACHE).then(cache => cache.put(req, clone)).catch(() => {});
+        }
+        return res;
+      })
+      .catch(() => caches.match(req))
+  );
+});
+`;
+  routes.push({
+    path: SW_ROUTE,
+    data: swSource
+  });
 
   return routes;
 });
