@@ -41,7 +41,7 @@ Modify xyli 20261231 用服务名称连接饿饭云，保留站内使用指南
 首先，登录一个国外临时手机号购买网站：<https://sms-activate.org/>
 
 点击右上角的注册：
-![国外临时手机号主页](https://s1.ax1x.com/2023/03/19/ppY3qZ6.png)
+![国外临时手机号主页](/images/posts/chatgpt-reg-1.webp)
 
 
 **注册smsactivate账号**
@@ -53,7 +53,7 @@ Modify xyli 20261231 用服务名称连接饿饭云，保留站内使用指南
 
 充值
 选择支付宝进行充值：
-![充值页面](https://s1.ax1x.com/2023/03/19/ppY3Hqx.png)
+![充值页面](/images/posts/chatgpt-reg-2.webp)
 
 
 选择支付宝充值
@@ -74,7 +74,7 @@ Modify xyli 20261231 用服务名称连接饿饭云，保留站内使用指南
 
 选择印度尼西亚🇮🇩号码
 购买后，账号页面右侧，可以看到你购买的手机号：
-![获取号码](https://s1.ax1x.com/2023/03/19/ppY37s1.png)
+![获取号码](/images/posts/chatgpt-reg-3.webp)
 
 **关于这个国外手机号说三点：**
 这是一个临时手机号，有效时长20分钟
@@ -97,7 +97,7 @@ Modify xyli 20261231 用服务名称连接饿饭云，保留站内使用指南
 
 输入账号密码并继续
 打开邮箱，点击OpenAI发来的验证邮件，点击验证按钮。
-![OpenAI邮箱验证](https://s1.ax1x.com/2023/03/19/ppY3Iz9.png)
+![OpenAI邮箱验证](/images/posts/chatgpt-reg-4.webp)
 
 邮件验证
 选择手机号国别，并输入第二步中购买的手机号码，点击发送验证短信（send code）：（例如，我们买的是 印度尼西亚手机号，则选择印度尼西亚，后面输入手机号时注意国家区号不要重复输入）
@@ -107,7 +107,7 @@ Modify xyli 20261231 用服务名称连接饿饭云，保留站内使用指南
 
 chatGPT验证短信
 输入验证码：
-![OpenAI注册页面](https://s1.ax1x.com/2023/03/19/ppY3TMR.png)
+![OpenAI注册页面](/images/posts/chatgpt-reg-5.webp)
 
 输入验证码
 验证后，恭喜你已获得一个ChatGPT账号。

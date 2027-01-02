@@ -48,9 +48,10 @@
     query: '', category: '全部', quick: '全部', ingredients: [], time: '', difficulty: '', sort: 'updated', shown: 12, view: 'cards'
   };
   var decision = { time: '', difficulty: '' };
+  var detailScale = 1;
   var cooking = {
     recipe: null, step: 0, completedSteps: [], checkedIngredients: [], showIngredients: false,
-    timer: null, wakeEnabled: false, wakeLock: null
+    timer: null, wakeEnabled: false, wakeLock: null, scale: 1
   };
   var timerTicker = null;
   var drawerReturnFocus = null;
@@ -446,34 +447,97 @@
   function openRecipe(slug, push) {
     var recipe = recipes.find(function (item) { return item.slug === slug; });
     if (!recipe) return;
+    detailScale = 1;
     els.list.hidden = true; els.detail.hidden = false; els.detail.dataset.slug = slug;
-    els.detail.innerHTML = renderDetail(recipe, recipe.servings);
+    els.detail.innerHTML = renderDetail(recipe, detailScale);
     if (push !== false) syncUrl(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  function renderDetail(recipe, servings) {
-    var scale = servings / recipe.servings;
-    var savedSession = readStorage(STORAGE_KEYS.cooking, null);
-    var checkedIngredients = savedSession && savedSession.recipeSlug === recipe.slug && Array.isArray(savedSession.checkedIngredients) ? savedSession.checkedIngredients : [];
-    var cookingLabel = savedSession && savedSession.recipeSlug === recipe.slug ? '继续烹饪' : '开始烹饪';
-    return '<div class="recipe-back-row"><button class="recipe-back-button" type="button" data-action="back-list"><span class="recipe-back-icon" aria-hidden="true">←</span><span>返回菜谱</span></button></div>' +
-      '<header class="detail-header"><div class="detail-title-row"><div><h1>' + escapeHtml(recipe.name) + '</h1><p class="detail-description">' + escapeHtml(recipe.description) + '</p>' +
-      '<div class="detail-meta">' + escapeHtml(recipe.category) + '　·　' + escapeHtml(recipe.difficulty) + '　·　' + escapeHtml(recipe.time) + ' 分钟　·　' + escapeHtml(servings) + ' 人份</div></div>' +
-      '<div class="detail-actions"><button class="primary-button" type="button" data-action="start-cooking">' + cookingLabel + '</button><button class="tool-button" type="button" data-action="copy-ingredients">复制食材</button><button class="tool-button" type="button" data-action="print">打印食谱</button></div></div></header>' +
-      '<div class="detail-layout"><aside class="ingredient-panel"><h2>食材</h2><div class="serving-control"><span>份量</span><div class="serving-buttons"><button type="button" data-serving="-1" aria-label="减少份量">−</button><strong id="serving-value" data-value="' + servings + '">' + servings + ' 人</strong><button type="button" data-serving="1" aria-label="增加份量">＋</button></div></div>' +
-      '<ul class="ingredient-checklist">' + recipe.ingredients.map(function (item, index) { return '<li><input id="ingredient-' + index + '" type="checkbox" data-ingredient-index="' + index + '" ' + (checkedIngredients.indexOf(index) !== -1 ? 'checked' : '') + '><label for="ingredient-' + index + '">' + escapeHtml(item.name) + (item.prep ? '<span class="ingredient-prep">' + escapeHtml(item.prep) + '</span>' : '') + '</label><span class="ingredient-amount">' + escapeHtml(scaleAmount(item.amount, scale)) + '</span></li>'; }).join('') + '</ul></aside>' +
-      '<section class="steps-panel"><h2>制作步骤</h2>' + recipe.steps.map(function (step, index) { return '<article class="recipe-step"><span class="step-number">' + String(index + 1).padStart(2, '0') + '</span><div class="step-content"><h3>' + escapeHtml(step.title) + '</h3><p>' + escapeHtml(step.text) + '</p>' + (step.tip ? '<div class="step-tip">注意：' + escapeHtml(step.tip) + '</div>' : '') + (step.timer ? '<button class="step-timer-link" type="button" data-action="start-step-timer" data-step-index="' + index + '">计时 ' + escapeHtml(Math.ceil(step.timer / 60)) + ' 分钟</button>' : '') + '</div></article>'; }).join('') +
-      '<section class="global-notes"><h3>全局注意事项</h3>' + recipe.notes.map(function (note) { return '<div class="global-note">' + escapeHtml(note) + '</div>'; }).join('') + '</section></section></div>' +
-      '<section class="cooking-log"><h2>下厨记录</h2><div class="log-list">' + recipe.logs.map(function (log) { return '<div class="log-item"><span class="log-date">' + escapeHtml(log.date) + '</span><span>' + escapeHtml(log.note) + '</span><span class="log-stars">' + (log.rating ? '★★★★★'.slice(0, log.rating) + '☆☆☆☆☆'.slice(0, 5 - log.rating) : '') + '</span></div>'; }).join('') + '</div></section>';
+  function formatNumberClean(val) {
+    var n = Math.round(val * 100) / 100;
+    if (Math.abs(n - 0.25) < 0.02) return '1/4';
+    if (Math.abs(n - 0.5) < 0.02) return '0.5';
+    if (Math.abs(n - 0.75) < 0.02) return '3/4';
+    if (Math.abs(n - 1 / 3) < 0.02) return '1/3';
+    if (Math.abs(n - 2 / 3) < 0.02) return '2/3';
+    var rounded = Math.round(n * 10) / 10;
+    return String(rounded).replace(/\.0$/, '');
+  }
+
+  function formatServingsText(baseServings, scale) {
+    var eff = Math.round(baseServings * scale * 10) / 10;
+    return String(eff).replace(/\.0$/, '');
   }
 
   function scaleAmount(amount, scale) {
-    if (scale === 1) return amount;
-    return amount.replace(/\d+(?:\.\d+)?/, function (number) {
-      var value = Math.round(parseFloat(number) * scale * 10) / 10;
-      return String(value).replace(/\.0$/, '');
-    });
+    var raw = String(amount || '').trim();
+    if (!raw || Math.abs(scale - 1) < 0.001) return raw;
+    if (/^(适量|少许|若干|按喜好|按需|随意)/.test(raw)) return raw;
+
+    // 1. Fractions like "1/3勺", "1/2 个"
+    if (/\d+\s*\/\s*\d+/.test(raw)) {
+      return raw.replace(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/g, function (_m, num, den) {
+        var d = parseFloat(den);
+        if (!d) return _m;
+        return formatNumberClean((parseFloat(num) / d) * scale);
+      });
+    }
+
+    // 2. Arabic numbers including ranges like "2-3片" or "200 克"
+    if (/\d/.test(raw)) {
+      return raw.replace(/\d+(?:\.\d+)?/g, function (number) {
+        return formatNumberClean(parseFloat(number) * scale);
+      });
+    }
+
+    // 3. Leading Chinese cooking numerals like "半个", "半勺", "一勺", "两根", "三瓣"
+    var zhMap = { '半': 0.5, '一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10 };
+    var zhMatch = raw.match(/^(半|一|二|两|三|四|五|六|七|八|九|十)(.+)$/);
+    if (zhMatch && zhMap[zhMatch[1]] !== undefined) {
+      var unit = zhMatch[2].trim();
+      var scaled = zhMap[zhMatch[1]] * scale;
+      if (Math.abs(scaled - 0.5) < 0.02) return '半' + unit;
+      return formatNumberClean(scaled) + ' ' + unit;
+    }
+
+    return raw;
+  }
+
+  function renderDetail(recipe, scaleInput) {
+    var scale = Math.max(0.25, Math.min(6, Number(scaleInput) || 1));
+    detailScale = scale;
+    var servingsText = formatServingsText(recipe.servings, scale);
+    var isScaled = Math.abs(scale - 1) > 0.001;
+    var presets = [0.5, 1, 2, 3];
+    var savedSession = readStorage(STORAGE_KEYS.cooking, null);
+    var checkedIngredients = savedSession && savedSession.recipeSlug === recipe.slug && Array.isArray(savedSession.checkedIngredients) ? savedSession.checkedIngredients : [];
+    var cookingLabel = savedSession && savedSession.recipeSlug === recipe.slug ? '继续烹饪' : '开始烹饪';
+    var presetsHtml = presets.map(function (p) {
+      var active = Math.abs(scale - p) < 0.001;
+      return '<button type="button" class="serving-preset-btn' + (active ? ' is-active' : '') + '" data-scale="' + p + '" aria-pressed="' + (active ? 'true' : 'false') + '">' + p + 'x</button>';
+    }).join('');
+    var scaleNoteHtml = isScaled
+      ? '<span class="serving-scale-note">已按 ' + formatNumberClean(scale) + 'x（' + servingsText + ' 人份）自动换算</span>'
+      : '';
+
+    return '<div class="recipe-back-row"><button class="recipe-back-button" type="button" data-action="back-list"><span class="recipe-back-icon" aria-hidden="true">←</span><span>返回菜谱</span></button></div>' +
+      '<header class="detail-header"><div class="detail-title-row"><div><h1>' + escapeHtml(recipe.name) + '</h1><p class="detail-description">' + escapeHtml(recipe.description) + '</p>' +
+      '<div class="detail-meta">' + escapeHtml(recipe.category) + '　·　' + escapeHtml(recipe.difficulty) + '　·　' + escapeHtml(recipe.time) + ' 分钟　·　' + escapeHtml(servingsText) + ' 人份</div></div>' +
+      '<div class="detail-actions"><button class="primary-button" type="button" data-action="start-cooking">' + cookingLabel + '</button><button class="tool-button" type="button" data-action="copy-ingredients">复制食材</button><button class="tool-button" type="button" data-action="print">打印食谱</button></div></div></header>' +
+      '<div class="detail-layout"><aside class="ingredient-panel"><h2>食材</h2><div class="serving-control">' +
+        '<div class="serving-row"><span class="serving-label">份量换算</span><div class="serving-buttons"><button type="button" data-serving="-1" aria-label="减少份量">−</button><strong id="serving-value" data-scale="' + scale + '">' + escapeHtml(servingsText) + ' 人</strong><button type="button" data-serving="1" aria-label="增加份量">＋</button></div></div>' +
+        '<div class="serving-presets" role="group" aria-label="快捷倍率换算">' + presetsHtml + '</div>' +
+        scaleNoteHtml +
+      '</div>' +
+      '<ul class="ingredient-checklist">' + recipe.ingredients.map(function (item, index) {
+        var shownAmt = scaleAmount(item.amount, scale);
+        var changed = isScaled && shownAmt !== item.amount;
+        return '<li><input id="ingredient-' + index + '" type="checkbox" data-ingredient-index="' + index + '" ' + (checkedIngredients.indexOf(index) !== -1 ? 'checked' : '') + '><label for="ingredient-' + index + '">' + escapeHtml(item.name) + (item.prep ? '<span class="ingredient-prep">' + escapeHtml(item.prep) + '</span>' : '') + '</label><span class="ingredient-amount' + (changed ? ' is-scaled' : '') + '">' + escapeHtml(shownAmt) + '</span></li>';
+      }).join('') + '</ul></aside>' +
+      '<section class="steps-panel"><h2>制作步骤</h2>' + recipe.steps.map(function (step, index) { return '<article class="recipe-step"><span class="step-number">' + String(index + 1).padStart(2, '0') + '</span><div class="step-content"><h3>' + escapeHtml(step.title) + '</h3><p>' + escapeHtml(step.text) + '</p>' + (step.tip ? '<div class="step-tip">注意：' + escapeHtml(step.tip) + '</div>' : '') + (step.timer ? '<button class="step-timer-link" type="button" data-action="start-step-timer" data-step-index="' + index + '">计时 ' + escapeHtml(Math.ceil(step.timer / 60)) + ' 分钟</button>' : '') + '</div></article>'; }).join('') +
+      '<section class="global-notes"><h3>全局注意事项</h3>' + recipe.notes.map(function (note) { return '<div class="global-note">' + escapeHtml(note) + '</div>'; }).join('') + '</section></section></div>' +
+      '<section class="cooking-log"><h2>下厨记录</h2><div class="log-list">' + recipe.logs.map(function (log) { return '<div class="log-item"><span class="log-date">' + escapeHtml(log.date) + '</span><span>' + escapeHtml(log.note) + '</span><span class="log-stars">' + (log.rating ? '★★★★★'.slice(0, log.rating) + '☆☆☆☆☆'.slice(0, 5 - log.rating) : '') + '</span></div>'; }).join('') + '</div></section>';
   }
 
   function backToList(push) {
@@ -520,7 +584,12 @@
   }
 
   function copyIngredients(recipe) {
-    var text = recipe.name + '（' + recipe.servings + ' 人份）\n' + recipe.ingredients.map(function (item) { return '□ ' + item.name + '　' + item.amount + (item.prep ? '（' + item.prep + '）' : ''); }).join('\n');
+    if (!recipe) return;
+    var servingsText = formatServingsText(recipe.servings, detailScale);
+    var scaleSuffix = Math.abs(detailScale - 1) > 0.001 ? (' · ' + formatNumberClean(detailScale) + 'x') : '';
+    var text = recipe.name + '（' + servingsText + ' 人份' + scaleSuffix + '）\n' + recipe.ingredients.map(function (item) {
+      return '□ ' + item.name + '　' + scaleAmount(item.amount, detailScale) + (item.prep ? '（' + item.prep + '）' : '');
+    }).join('\n');
     if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { toast('食材清单已复制'); });
     else toast('当前浏览器不支持自动复制');
   }
@@ -534,6 +603,7 @@
       showIngredients: cooking.showIngredients,
       timer: cooking.timer,
       wakeEnabled: cooking.wakeEnabled,
+      scale: cooking.scale || 1,
       updatedAt: Date.now()
     } : null;
   }
@@ -641,6 +711,7 @@
       cooking.showIngredients = Boolean(saved.showIngredients);
       cooking.timer = saved.timer || null;
       cooking.wakeEnabled = Boolean(saved.wakeEnabled);
+      cooking.scale = Math.abs(detailScale - 1) > 0.001 ? detailScale : (Number(saved.scale) || 1);
       if (cooking.timer && cooking.timer.running && timerRemaining() <= 0) { cooking.timer.running = false; cooking.timer.remaining = 0; }
       toast('已继续上次的烹饪进度');
     } else {
@@ -651,6 +722,7 @@
       cooking.showIngredients = false;
       cooking.timer = null;
       cooking.wakeEnabled = false;
+      cooking.scale = detailScale || 1;
     }
     els.cooking.hidden = false;
     document.body.style.overflow = 'hidden';
@@ -689,10 +761,14 @@
     var timerLabel = timer && timer.step !== cooking.step ? '步骤 ' + (timer.step + 1) + ' 计时' : '步骤计时';
     var timerHtml = step.timer || timer ? '<div class="step-timer"><span class="step-timer-label">' + timerLabel + '</span><strong id="cooking-timer-value">' + formatDuration(timer ? timerRemaining() : step.timer) + '</strong>' +
       (!timer ? '<button class="primary-button" type="button" data-cooking="timer-start">开始计时</button>' : timer.running ? '<button class="tool-button" type="button" data-cooking="timer-pause">暂停</button><button class="tool-button" type="button" data-cooking="timer-reset">重置</button>' : '<button class="primary-button" type="button" data-cooking="timer-resume">继续</button><button class="tool-button" type="button" data-cooking="timer-reset">重置</button>') + '</div>' : '<div class="step-timer"><span class="step-timer-label">临时计时</span><button class="tool-button" type="button" data-cooking="timer-manual" data-seconds="300">5分钟</button><button class="tool-button" type="button" data-cooking="timer-manual" data-seconds="600">10分钟</button></div>';
+    var cookScale = Number(cooking.scale) || 1;
+    var cookIngTitle = Math.abs(cookScale - 1) > 0.001
+      ? ('食材清单（' + formatNumberClean(cookScale) + 'x · ' + formatServingsText(recipe.servings, cookScale) + ' 人份）')
+      : '食材清单';
     els.cooking.innerHTML = '<div class="cooking-shell"><header class="cooking-header"><strong>' + escapeHtml(recipe.name) + '</strong><div class="cooking-progress-wrap"><div class="cooking-progress-label"><span>烹饪进度</span><span>' + (cooking.step + 1) + ' / ' + recipe.steps.length + '</span></div><div class="cooking-progress"><span style="width:' + progress + '%"></span></div></div><div class="cooking-header-actions"><button class="tool-button wake-lock-toggle ' + (cooking.wakeEnabled ? 'is-active' : '') + '" type="button" data-cooking="wake" ' + (!navigator.wakeLock ? 'hidden' : '') + '>屏幕常亮</button><button class="tool-button" type="button" data-cooking="close">退出</button></div></header>' +
       '<main class="cooking-content"><span class="cooking-step-number">' + String(cooking.step + 1).padStart(2, '0') + '</span><h2>' + escapeHtml(step.title) + '</h2><p class="cooking-instruction">' + escapeHtml(step.text) + '</p>' +
       (step.tip ? '<div class="cooking-tip">注意：' + escapeHtml(step.tip) + '</div>' : '') + timerHtml +
-      (cooking.showIngredients ? '<aside class="cooking-ingredients"><strong>食材清单</strong><ul>' + recipe.ingredients.map(function (item, index) { return '<li><label><input type="checkbox" data-cooking-ingredient="' + index + '" ' + (cooking.checkedIngredients.indexOf(index) !== -1 ? 'checked' : '') + '> ' + escapeHtml(item.name) + '　' + escapeHtml(item.amount) + '</label></li>'; }).join('') + '</ul></aside>' : '') + '</main>' +
+      (cooking.showIngredients ? '<aside class="cooking-ingredients"><strong>' + escapeHtml(cookIngTitle) + '</strong><ul>' + recipe.ingredients.map(function (item, index) { return '<li><label><input type="checkbox" data-cooking-ingredient="' + index + '" ' + (cooking.checkedIngredients.indexOf(index) !== -1 ? 'checked' : '') + '> ' + escapeHtml(item.name) + '　' + escapeHtml(scaleAmount(item.amount, cookScale)) + '</label></li>'; }).join('') + '</ul></aside>' : '') + '</main>' +
       '<footer class="cooking-footer"><button class="tool-button" type="button" data-cooking="ingredients">' + (cooking.showIngredients ? '收起食材' : '查看食材') + '</button><div class="cooking-nav"><button class="tool-button" type="button" data-cooking="prev" ' + (cooking.step === 0 ? 'disabled' : '') + '>上一步</button><button class="primary-button" type="button" data-cooking="next">' + (cooking.step === recipe.steps.length - 1 ? '完成烹饪' : '完成此步') + '</button></div></footer></div>';
     els.cooking.focus();
   }
@@ -739,11 +815,20 @@
     if (target.dataset.ingredient) return toggleIngredient(target.dataset.ingredient);
     if (target.dataset.filterKey) { state[target.dataset.filterKey] = target.dataset.filterValue; state.shown = initialShown(); return renderList(); }
     if (target.hasAttribute('data-close-drawer')) return closeDrawers();
+    if (target.dataset.scale) {
+      var scaleRecipe = recipes.find(function (item) { return item.slug === els.detail.dataset.slug; });
+      if (!scaleRecipe) return;
+      var nextScale = Math.max(0.25, Math.min(6, Number(target.dataset.scale) || 1));
+      els.detail.innerHTML = renderDetail(scaleRecipe, nextScale);
+      return;
+    }
     if (target.dataset.serving) {
       var recipe = recipes.find(function (item) { return item.slug === els.detail.dataset.slug; });
-      var current = Number(document.getElementById('serving-value').dataset.value);
-      var next = Math.max(1, Math.min(12, current + Number(target.dataset.serving)));
-      els.detail.innerHTML = renderDetail(recipe, next); return;
+      if (!recipe) return;
+      var currentServings = Math.round(recipe.servings * detailScale);
+      var nextServings = Math.max(1, Math.min(12, currentServings + Number(target.dataset.serving)));
+      els.detail.innerHTML = renderDetail(recipe, nextServings / recipe.servings);
+      return;
     }
     switch (target.dataset.action) {
       case 'clear': clearAll(); break;
@@ -851,20 +936,38 @@
     document.body.classList.remove('recipes-page');
   };
 
-  fetch(app.dataset.source || '/recipes/data.json', {
-    credentials: 'same-origin',
-    signal: requestController ? requestController.signal : undefined
-  })
-    .then(function (response) {
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      return response.json();
+  var bootScript = document.getElementById('recipes-boot-data');
+  var bootPayload = null;
+  if (bootScript) {
+    try {
+      bootPayload = JSON.parse(bootScript.textContent || '{}');
+    } catch (err) {
+      bootPayload = null;
+    }
+  }
+
+  if (bootPayload && Array.isArray(bootPayload.recipes) && bootPayload.recipes.length) {
+    try {
+      initializeRecipes(bootPayload);
+    } catch (err) {
+      showLoadError(err);
+    }
+  } else {
+    fetch(app.dataset.source || '/recipes/data.json', {
+      credentials: 'same-origin',
+      signal: requestController ? requestController.signal : undefined
     })
-    .then(function (payload) {
-      if (isActive && document.contains(app)) initializeRecipes(payload);
-    })
-    .catch(function (error) {
-      if (isActive && error.name !== 'AbortError') showLoadError(error);
-    });
+      .then(function (response) {
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        return response.json();
+      })
+      .then(function (payload) {
+        if (isActive && document.contains(app)) initializeRecipes(payload);
+      })
+      .catch(function (error) {
+        if (isActive && error.name !== 'AbortError') showLoadError(error);
+      });
+  }
   }
 
   document.addEventListener('site:page-loaded', mountRecipesPage);

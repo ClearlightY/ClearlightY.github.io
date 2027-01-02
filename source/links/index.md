@@ -1,6 +1,6 @@
 ---
 title: Links
-banner_img: https://s3.ax1x.com/2021/01/24/sbYBrQ.jpg
+banner_img: /img/site/banner-links.webp
 banner_img_height: 60
 banner_mask_alpha: 0.25
 comment: 'valine'
@@ -102,7 +102,7 @@ comment: 'valine'
           <dt>网站描述</dt>
           <dd>Fear can hold you prisoner, Hope can set you free.</dd>
           <dt>网站头像</dt>
-          <dd><a href="https://s3.ax1x.com/2021/01/14/sdNEOf.jpg" target="_blank" rel="noopener">https://s3.ax1x.com/2021/01/14/sdNEOf.jpg</a></dd>
+          <dd><a href="https://clearlight.com.cn/img/site/avatar.webp" target="_blank" rel="noopener">https://clearlight.com.cn/img/site/avatar.webp</a></dd>
         </dl>
 
         <div class="fl-copy-row">
@@ -125,13 +125,13 @@ comment: 'valine'
       '网站名称：ClearlightY',
       '网站地址：https://clearlight.com.cn/',
       '网站描述：Fear can hold you prisoner, Hope can set you free.',
-      '网站头像：https://s3.ax1x.com/2021/01/14/sdNEOf.jpg'
+      '网站头像：https://clearlight.com.cn/img/site/avatar.webp'
     ].join('\n'),
     yaml: [
       '- title: ClearlightY',
       '  link: https://clearlight.com.cn/',
       '  intro: Fear can hold you prisoner, Hope can set you free.',
-      '  image: https://s3.ax1x.com/2021/01/14/sdNEOf.jpg'
+      '  image: https://clearlight.com.cn/img/site/avatar.webp'
     ].join('\n')
   };
 

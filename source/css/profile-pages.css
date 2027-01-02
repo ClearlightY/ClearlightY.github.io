@@ -315,7 +315,8 @@ html[data-user-color-scheme='dark'] .ab-page {
   margin-top: auto;
 }
 
-.fl-btn {
+.fl-page .fl-btn,
+.ab-page .fl-btn {
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -323,7 +324,7 @@ html[data-user-color-scheme='dark'] .ab-page {
   padding: 0.46rem 0.92rem;
   border-radius: 9px;
   border: 1px solid var(--pf-border-strong);
-  background: var(--pf-surface);
+  background-color: var(--pf-surface) !important;
   color: var(--pf-text) !important;
   font-size: 0.82rem;
   font-weight: 650;
@@ -332,25 +333,31 @@ html[data-user-color-scheme='dark'] .ab-page {
   transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
 }
 
-.fl-btn:hover {
+.fl-page .fl-btn:hover,
+.ab-page .fl-btn:hover {
   border-color: var(--pf-accent-border);
+  background-color: var(--pf-surface-hover) !important;
   color: var(--pf-accent) !important;
   text-decoration: none !important;
 }
 
-.fl-btn--primary {
-  background: var(--pf-accent);
-  border-color: var(--pf-accent);
+.fl-page .fl-btn--primary,
+.ab-page .fl-btn--primary {
+  background-color: var(--pf-accent) !important;
+  border-color: var(--pf-accent) !important;
   color: #ffffff !important;
 }
 
-.fl-btn--primary:hover {
+.fl-page .fl-btn--primary:hover,
+.ab-page .fl-btn--primary:hover {
+  background-color: var(--pf-accent) !important;
   color: #ffffff !important;
-  filter: brightness(1.06);
+  filter: brightness(1.08);
 }
 
-.fl-btn.is-copied {
-  background: var(--pf-green) !important;
+.fl-page .fl-btn.is-copied,
+.ab-page .fl-btn.is-copied {
+  background-color: var(--pf-green) !important;
   border-color: var(--pf-green) !important;
   color: #ffffff !important;
 }

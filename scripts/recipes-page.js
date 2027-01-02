@@ -5,6 +5,67 @@ const frontMatter = require('hexo-front-matter');
 const DEFAULT_SOURCE_DIR = path.join('source', 'recipes', 'data');
 const DATA_ROUTE = 'recipes/data.json';
 
+const INGREDIENT_FAMILIES = {
+  '\u51b0\u7cd6': '\u7cd6',
+  '\u4f4e\u7b4b\u9762\u7c89': '\u9762\u7c89',
+  '\u7ea2\u8336': '\u8336\u53f6',
+  '\u9e21\u80f8\u8089': '\u9e21\u8089',
+  '\u9e21\u817f': '\u9e21\u8089',
+  '\u4e94\u82b1\u8089': '\u732a\u8089',
+  '\u732a\u8089\u672b': '\u732a\u8089',
+  '\u9984\u9968\u76ae': '\u9762\u7c89',
+  '\u6625\u5377\u76ae': '\u9762\u7c89'
+};
+
+const CATEGORY_ACCENTS = {
+  '\u5bb6\u5e38\u83dc': '#667b68',
+  '\u4e3b\u98df': '#9a7655',
+  '\u6c64\u7fb9': '#6f8c91',
+  '\u5c0f\u5403': '#b76545',
+  '\u70d8\u7119': '#a97968',
+  '\u996e\u54c1': '#718b7b',
+  '\u5176\u4ed6': '#7b817d'
+};
+
+let cachedRecipesBuild = null;
+
+function escapeHtml(value) {
+  return String(value || '').replace(/[&<>'"]/g, ch => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    "'": '&#39;',
+    '"': '&quot;'
+  }[ch]));
+}
+
+function safeJsonForScript(obj) {
+  return JSON.stringify(obj)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+function renderSsrRecipeCard(recipe) {
+  const ingredients = (recipe.ingredients || []).slice(0, 3);
+  const accent = /^#[0-9a-f]{6}$/i.test(recipe.accent || '')
+    ? recipe.accent
+    : (CATEGORY_ACCENTS[recipe.category] || CATEGORY_ACCENTS['\u5176\u4ed6']);
+  const iconChar = (recipe.category || '\u98df').slice(0, 1) || '\u98df';
+  const ingHtml = ingredients
+    .map(item => `<span class="card-ingredient">${escapeHtml(item.name)}</span>`)
+    .join('') + (recipe.ingredients.length > 3 ? `<span class="more-ingredients">+${recipe.ingredients.length - 3}</span>` : '');
+
+  return `<article class="recipe-card" tabindex="0" role="link" data-recipe="${escapeHtml(recipe.slug)}" aria-label="\u67e5\u770b${escapeHtml(recipe.name)}">` +
+    `<div class="recipe-card-visual" style="--recipe-accent:${accent}" aria-hidden="true"><span>${escapeHtml(iconChar)}</span></div>` +
+    `<div class="recipe-card-body"><div class="recipe-card-top"><div><h2>${escapeHtml(recipe.name)}</h2><p>${escapeHtml(recipe.description)}</p></div>` +
+    (recipe.favorite ? '<span class="favorite-badge">\u5e38\u505a</span>' : '') +
+    `</div><div class="recipe-meta"><span>${escapeHtml(recipe.category)}</span><span>${escapeHtml(recipe.difficulty)}</span><span>${escapeHtml(recipe.time)} \u5206\u949f</span><span>${escapeHtml(recipe.servings)} \u4eba\u4efd</span></div>` +
+    `<div class="recipe-card-footer"><div class="card-ingredients">${ingHtml}</div><span class="recipe-card-arrow">\u2192</span></div></div></article>`;
+}
+
 function resolveSourceDir(hexo, sourceDir) {
   const value = String(sourceDir || '').trim();
   if (!value) return path.join(hexo.base_dir, DEFAULT_SOURCE_DIR);
@@ -168,9 +229,13 @@ function parseRecipeFile(filePath) {
 }
 
 function loadRecipes(hexo) {
+  if (cachedRecipesBuild) return cachedRecipesBuild;
   const cfg = (hexo.config && hexo.config.recipes_page) || {};
   const sourceDir = resolveSourceDir(hexo, cfg.source_dir);
-  if (!fs.existsSync(sourceDir)) return { recipes: [], sourceDir };
+  if (!fs.existsSync(sourceDir)) {
+    cachedRecipesBuild = { recipes: [], sourceDir };
+    return cachedRecipesBuild;
+  }
 
   const files = fs.readdirSync(sourceDir)
     .filter(name => !name.startsWith('_') && name.toLowerCase().endsWith('.md'))
@@ -202,8 +267,17 @@ function loadRecipes(hexo) {
     const updatedDiff = (b.updated || '').localeCompare(a.updated || '');
     return updatedDiff || a.name.localeCompare(b.name, 'zh-CN');
   });
-  return { recipes, sourceDir };
+  cachedRecipesBuild = { recipes, sourceDir };
+  return cachedRecipesBuild;
 }
+
+hexo.extend.filter.register('before_generate', function() {
+  cachedRecipesBuild = null;
+});
+
+hexo.extend.filter.register('after_generate', function() {
+  cachedRecipesBuild = null;
+});
 
 hexo.extend.generator.register('recipes-data', function() {
   const { recipes, sourceDir } = loadRecipes(this);
@@ -212,4 +286,60 @@ hexo.extend.generator.register('recipes-data', function() {
     path: DATA_ROUTE,
     data: JSON.stringify({ recipes }, null, 2)
   };
+});
+
+hexo.extend.filter.register('after_render:html', function(str, data) {
+  const pagePath = String((data && data.path) || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  if (pagePath !== 'recipes/index.html' || !str || str.includes('id="recipes-boot-data"')) {
+    return str;
+  }
+  const { recipes } = loadRecipes(hexo);
+  if (!recipes.length) return str;
+
+  const validRecipes = recipes.filter(r => r.slug && r.ingredients.length && r.steps.length);
+  const ingredientSet = new Set();
+  for (const r of validRecipes) {
+    for (const ing of r.ingredients) {
+      ingredientSet.add(INGREDIENT_FAMILIES[ing.name] || ing.name);
+    }
+  }
+  const latestUpdate = validRecipes.map(r => r.updated).filter(Boolean).sort().reverse()[0] || '\u2014';
+  const ssrCardsHtml = validRecipes.slice(0, 12).map(renderSsrRecipeCard).join('\n');
+  const bootScript = `<script id="recipes-boot-data" type="application/json">${safeJsonForScript({ recipes: validRecipes })}</script>`;
+  const seoListLd = {
+    '@context': 'https://schema.org',
+    '@type': 'ItemList',
+    name: 'My Kitchen \u00b7 \u4e2a\u4eba\u98df\u8c31\u5e93',
+    numberOfItems: validRecipes.length,
+    itemListElement: validRecipes.map((r, i) => ({
+      '@type': 'ListItem',
+      position: i + 1,
+      name: r.name,
+      url: `https://clearlight.com.cn/recipes/?recipe=${encodeURIComponent(r.slug)}`
+    }))
+  };
+  const seoScript = `<script type="application/ld+json">${safeJsonForScript(seoListLd)}</script>`;
+
+  let out = str;
+  if (/<body(?![^>]*recipes-page)([^>]*)>/i.test(out)) {
+    out = out.replace(/<body([^>]*)>/i, (m, attrs) => {
+      if (/class=["'][^"']*["']/i.test(attrs)) {
+        return `<body${attrs.replace(/class=(["'])([^"']*)\1/i, 'class=$1$2 recipes-page$1')}>`;
+      }
+      return `<body class="recipes-page"${attrs}>`;
+    });
+  }
+  out = out.replace(/(<strong id="recipe-total">)0(<\/strong>)/, `$1${validRecipes.length}$2`);
+  out = out.replace(/(<strong id="ingredient-total">)0(<\/strong>)/, `$1${ingredientSet.size}$2`);
+  out = out.replace(/(<strong id="latest-update">)\u2014(<\/strong>)/, `$1${escapeHtml(latestUpdate)}$2`);
+  out = out.replace(/(<strong id="result-count">)0(<\/strong>)/, `$1${validRecipes.length}$2`);
+  out = out.replace(
+    /<p class="recipe-loading">[\s\S]*?<\/p>/,
+    ssrCardsHtml
+  );
+  out = out.replace(
+    /(<div id="recipe-toast"[^>]*><\/div>\s*<\/div>)/,
+    `${bootScript}\n${seoScript}\n$1`
+  );
+  return out;
 });

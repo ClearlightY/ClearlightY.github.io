@@ -3,6 +3,8 @@
   var STORAGE_KEY = 'site-music-player-state-v3';
   var NAV_LOCK_CLASS = 'site-nav-loading';
   var PLAYLIST_URL = '/music/playlist.json';
+  var APLAYER_CSS_URL = 'https://cdn.jsdelivr.net/npm/aplayer@1.10.1/dist/APlayer.min.css';
+  var APLAYER_JS_URL = 'https://cdn.jsdelivr.net/npm/aplayer@1.10.1/dist/APlayer.min.js';
   var state = window.__siteMusicPlayerState || (window.__siteMusicPlayerState = {});
 
   state.playlist = Array.isArray(state.playlist) ? state.playlist : [];
@@ -239,13 +241,6 @@
     state.host.setAttribute('data-player-bound', '1');
 
     var audio = state.aplayer.audio;
-    var dockToggle = state.host.querySelector('.site-music-player__dock-toggle');
-
-    if (dockToggle) {
-      dockToggle.addEventListener('click', function() {
-        setCollapsed(state.collapsed === false);
-      });
-    }
 
     state.host.addEventListener('click', function(e) {
       var btn = e.target && e.target.closest ? e.target.closest('.site-music-player__action') : null;
@@ -337,27 +332,82 @@
     return true;
   }
 
-  function waitForAPlayer() {
-    state.host = createPlayerHost();
-    state.collapsed = true;
-    state.docked = true;
-    syncCollapsedUI();
-    syncDockedUI();
-
-    if (mountAPlayer()) {
-      return;
+  function ensureAPlayerAssets() {
+    if (window.APlayer) {
+      return Promise.resolve();
+    }
+    if (state.aplayerAssetsPromise) {
+      return state.aplayerAssetsPromise;
     }
 
-    syncHint('Loading APlayer resources...', false);
-    if (state.aplayerWaiter) {
-      window.clearTimeout(state.aplayerWaiter);
+    if (!document.querySelector('link[href="' + APLAYER_CSS_URL + '"]')) {
+      var css = document.createElement('link');
+      css.rel = 'stylesheet';
+      css.href = APLAYER_CSS_URL;
+      document.head.appendChild(css);
     }
-    state.aplayerWaiter = window.setTimeout(function retry() {
-      if (mountAPlayer()) {
+
+    state.aplayerAssetsPromise = new Promise(function(resolve, reject) {
+      var existing = document.querySelector('script[src="' + APLAYER_JS_URL + '"]');
+      if (existing) {
+        if (window.APlayer) {
+          resolve();
+          return;
+        }
+        existing.addEventListener('load', function() { resolve(); }, { once: true });
+        existing.addEventListener('error', function() { reject(new Error('APlayer load error')); }, { once: true });
         return;
       }
-      syncHint('APlayer failed to load. Check CDN access or provide local APlayer assets.', true);
-    }, 1200);
+      var script = document.createElement('script');
+      script.src = APLAYER_JS_URL;
+      script.async = true;
+      script.onload = function() { resolve(); };
+      script.onerror = function() { reject(new Error('APlayer load error')); };
+      document.head.appendChild(script);
+    });
+    return state.aplayerAssetsPromise;
+  }
+
+  function bootstrapPlayer() {
+    if (state.playerBooted) {
+      return state.playerBootPromise || Promise.resolve();
+    }
+    state.playerBooted = true;
+    syncHint('Loading playlist...', false);
+    state.playerBootPromise = Promise.all([loadPlaylist(), ensureAPlayerAssets()])
+      .then(function() {
+        if (!mountAPlayer()) {
+          syncPlaylistControls();
+        }
+      })
+      .catch(function() {
+        syncHint('APlayer failed to load. Check CDN access or network.', true);
+        syncPlaylistControls();
+      });
+    return state.playerBootPromise;
+  }
+
+  function bindHostDockToggle() {
+    if (!state.host || state.host.getAttribute('data-dock-bound') === '1') {
+      return;
+    }
+    state.host.setAttribute('data-dock-bound', '1');
+    var dockToggle = state.host.querySelector('.site-music-player__dock-toggle');
+    if (dockToggle) {
+      dockToggle.addEventListener('click', function() {
+        var nextCollapsed = state.collapsed === false;
+        setCollapsed(nextCollapsed);
+        if (!nextCollapsed) {
+          bootstrapPlayer().then(function() {
+            setCollapsed(false);
+          });
+        }
+      });
+    }
+  }
+
+  function waitForAPlayer() {
+    bootstrapPlayer();
   }
 
   function loadPlaylist() {
@@ -751,6 +801,32 @@
     }
   }
 
+  function refreshLazyImages() {
+    // Always unwrap critical UI & hover-revealed images (About avatar, WeChat QR popup)
+    // because hidden hover elements never intersect viewport observers and PJAX swaps skip img-lazyload.js.
+    var eagerImgs = document.querySelectorAll('.about-avatar img[lazyload], .qr-img[lazyload], .qr-trigger img[lazyload]');
+    for (var e = 0; e < eagerImgs.length; e++) {
+      eagerImgs[e].removeAttribute('srcset');
+      eagerImgs[e].removeAttribute('lazyload');
+    }
+
+    var lazyImgs = document.querySelectorAll('img[lazyload]');
+    var offset = (window.CONFIG && window.CONFIG.lazyload && window.CONFIG.lazyload.offset_factor) || 2;
+    for (var i = 0; i < lazyImgs.length; i++) {
+      (function(img) {
+        if (window.Fluid && window.Fluid.utils && typeof window.Fluid.utils.waitElementVisible === 'function') {
+          window.Fluid.utils.waitElementVisible(img, function() {
+            img.removeAttribute('srcset');
+            img.removeAttribute('lazyload');
+          }, offset);
+        } else {
+          img.removeAttribute('srcset');
+          img.removeAttribute('lazyload');
+        }
+      })(lazyImgs[i]);
+    }
+  }
+
   function refreshPageScripts() {
     if (window.Fluid && window.Fluid.boot) {
       if (window.Fluid.events) {
@@ -771,6 +847,7 @@
         try { window.Fluid.boot.refresh(); } catch (e) {}
       }
     }
+    refreshLazyImages();
     refreshPageViews();
     document.dispatchEvent(new CustomEvent('site:page-loaded', {
       detail: {
@@ -873,14 +950,28 @@
 
   function init() {
     state.host = createPlayerHost();
-    syncHint('Loading playlist...', false);
-    loadPlaylist().then(function() {
-      waitForAPlayer();
-    }).catch(function() {
-      syncHint('Playlist failed to load. Run a fresh build and check /source/music/.', true);
-      syncPlaylistControls();
-    });
+    var persisted = loadPersistedState();
+    state.collapsed = typeof persisted.collapsed === 'boolean' ? persisted.collapsed : true;
+    state.docked = state.collapsed;
+    syncCollapsedUI();
+    syncDockedUI();
+    bindHostDockToggle();
+
+    // Defer APlayer CDN CSS/JS & playlist fetch until browser is idle (or user clicks dock)
+    // so initial First Contentful Paint is never blocked on any page.
+    var idleBoot = function() {
+      bootstrapPlayer();
+    };
+    if (state.collapsed === false) {
+      idleBoot();
+    } else if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(idleBoot, { timeout: 3500 });
+    } else {
+      window.setTimeout(idleBoot, 1800);
+    }
+
     bindNavigation();
+    refreshLazyImages();
     ensureInitialPageViews();
   }
 

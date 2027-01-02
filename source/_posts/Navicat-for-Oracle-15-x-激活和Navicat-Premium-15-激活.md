@@ -38,7 +38,7 @@ date: 2021-01-14 17:02:28
 
 
 
-![Navicat 15.x for Oracle最新版安装破解教程_2](https://s3.ax1x.com/2021/01/14/sd3SoR.png)
+![Navicat 15.x for Oracle最新版安装破解教程_2](/images/posts/navicat-step-1.webp)
 
 
 
@@ -46,7 +46,7 @@ date: 2021-01-14 17:02:28
 
 
 
-![Navicat 15.x for Oracle最新版安装破解教程_4](https://s3.ax1x.com/2021/01/14/sd1bWV.png)
+![Navicat 15.x for Oracle最新版安装破解教程_4](/images/posts/navicat-step-2.webp)
 
 
 
