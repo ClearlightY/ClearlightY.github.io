@@ -2,7 +2,7 @@
   'use strict';
 
   var PREFS_KEY = 'toplist_workspace_prefs_v1';
-  var DAY_CACHE_NAME = 'toplist-day-cache-v2';
+  var DAY_CACHE_NAME = 'toplist-day-cache-v3';
   var MAX_BASELINE_GAP_HOURS = 4;
 
   var lifecycle = window.__toplistV6Lifecycle || (window.__toplistV6Lifecycle = {
@@ -260,7 +260,7 @@
   function buildDayCacheUrl(dateStr) {
     var base = String(appState.dayDataBase || '/toplist/day-data/').replace(/\/?$/, '/');
     var meta = appState.indexByDate[dateStr];
-    var ver = meta ? ('?v=2&c=' + (meta.c || 0) + '&u=' + encodeURIComponent(meta.u || '')) : '?v=2';
+    var ver = meta ? ('?v=3&c=' + (meta.c || 0) + '&u=' + encodeURIComponent(meta.u || '')) : '?v=3';
     return base + 'toplist-day-' + encodeURIComponent(dateStr) + '.json' + ver;
   }
 
@@ -369,7 +369,10 @@
         return (meta ? (meta.c || 0) : 0);
       });
       var bundleUrl = appState.recentBundleUrl + (appState.recentBundleUrl.indexOf('?') === -1 ? '?' : '&') +
-        'v=' + encodeURIComponent(recentTargets[0] + '_' + sigParts.join('.'));
+        'v=3_' + encodeURIComponent(recentTargets[0] + '_' + sigParts.join('.'));
+      if (canUseCacheStorage() && typeof window.caches.delete === 'function') {
+        window.caches.delete('toplist-day-cache-v2').catch(function() {});
+      }
 
       return fetch(bundleUrl, { credentials: 'same-origin' })
         .then(function(res) { return res.ok ? res.json() : null; })

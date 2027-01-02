@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { classifyTopicCategory } = require('../tools/toplist-category-classifier');
 
 const DEFAULT_SOURCE_DIR = path.join('source', 'toplist', 'data');
 const DEFAULT_DESCRIPTION = '\u6309\u65e5\u671f\u4e0e\u5c0f\u65f6\u5f52\u6863\u7684\u5fae\u535a\u70ed\u641c\u699c TOP50\uff0c\u652f\u6301\u8de8\u65e5\u8d8b\u52bf\u5bf9\u6bd4\u3001\u8bdd\u9898\u751f\u547d\u5468\u671f\u66f2\u7ebf\u3001\u5f53\u65e5\u7cbe\u534e\u603b\u89c8\u4e0e\u5168\u7ad9\u5386\u53f2\u70ed\u641c\u68c0\u7d22\u3002';
@@ -121,14 +122,19 @@ function parseHotMd(mdText) {
       }
     }
 
+    const entryTitle = match[2].trim();
+    const isAd = !!(meta && meta.a);
+    const officialCat = meta && meta.c ? String(meta.c).trim() : '';
+    const cat = officialCat || (isAd ? '' : classifyTopicCategory(entryTitle));
+
     entries.push({
       rank: Number(match[1]),
-      title: match[2].trim(),
+      title: entryTitle,
       url: match[3].trim(),
       heat: parseHeatNumber(match[4]),
       label: meta && meta.l ? String(meta.l).trim() : '',
-      cat: meta && meta.c ? String(meta.c).trim() : '',
-      isAd: !!(meta && meta.a)
+      cat,
+      isAd
     });
   }
 
