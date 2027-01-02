@@ -35,10 +35,56 @@ jobs:
           cache: npm
 
       - name: 安装依赖并构建
+        shell: bash
         run: |
+          set -euo pipefail
           npm ci
           npm run clean
-          npm run build
+          npm run build 2>&1 | tee /tmp/hexo-build.log
+          if grep -Eq 'Script load failed|Plugin load failed' /tmp/hexo-build.log; then
+            echo "::error::Hexo 存在脚本或插件加载失败，已中止发布。"
+            exit 1
+          fi
+
+      - name: 校验关键页面与构建产物
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("fs");
+            const assert = (cond, msg) => {
+              if (!cond) {
+                console.error("::error::" + msg);
+                process.exit(1);
+              }
+            };
+
+            const requiredFiles = [
+              "public/index.html",
+              "public/toplist/index.html",
+              "public/toplist/index.json",
+              "public/recipes/index.html",
+              "public/recipes/data.json",
+              "public/music/playlist.json"
+            ];
+            for (const f of requiredFiles) {
+              assert(fs.existsSync(f) && fs.statSync(f).size > 0, `构建产物缺失或为空: ${f}`);
+            }
+
+            const homeHtml = fs.readFileSync("public/index.html", "utf8");
+            assert(homeHtml.includes("index-card"), "首页 public/index.html 缺少文章卡片，可能首页生成器异常");
+
+            const toplistHtml = fs.readFileSync("public/toplist/index.html", "utf8");
+            assert(toplistHtml.includes("toplist-app") && toplistHtml.includes("toplist-boot-data"), "热搜榜 public/toplist/index.html 内容异常为空");
+
+            const toplistIdx = JSON.parse(fs.readFileSync("public/toplist/index.json", "utf8"));
+            assert(Array.isArray(toplistIdx.days) && toplistIdx.days.length > 0, "public/toplist/index.json 缺少日期数据");
+
+            const recipesData = JSON.parse(fs.readFileSync("public/recipes/data.json", "utf8"));
+            assert(recipesData && typeof recipesData === "object", "public/recipes/data.json 格式异常");
+
+            console.log(`Build sanity check passed: toplist days=${toplistIdx.days.length}`);
+          '
 
       - name: 配置 GitHub Pages
         uses: actions/configure-pages@v6
