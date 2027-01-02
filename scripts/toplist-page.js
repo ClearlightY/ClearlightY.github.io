@@ -451,7 +451,8 @@ function computeSsrLatestHour(dayCompact) {
     if ((row[1] || 0) > maxHeat) maxHeat = row[1];
   }
 
-  const stats = { new: 0, up: 0, down: 0, same: 0, dropped: 0 };
+  const stats = { new: 0, up: 0, down: 0, same: 0, dropped: 0, adCount: 0 };
+  const categories = {};
   const currentTitles = new Set();
   const entries = curr.e.map((row, idx) => {
     const rank = idx + 1;
@@ -459,9 +460,14 @@ function computeSsrLatestHour(dayCompact) {
     const heat = row[1] || 0;
     const label = row[2] || '';
     const cat = row[3] || '';
+    const cats = cat ? String(cat).split(/[,，、\/]+/).map(s => s.trim()).filter(Boolean) : [];
     const isAd = !!row[4];
     const url = row[5] || buildStandardWeiboUrl(title);
     currentTitles.add(title);
+    if (isAd) stats.adCount += 1;
+    for (const c of cats) {
+      categories[c] = (categories[c] || 0) + 1;
+    }
 
     let direction = 'none';
     let shortLabel = '';
@@ -493,7 +499,7 @@ function computeSsrLatestHour(dayCompact) {
     }
 
     const ratio = heat > 0 ? Math.min(100, Math.max(4, Math.round(Math.pow(heat / maxHeat, 0.72) * 100))) : 0;
-    return { rank, title, heat, label, cat, isAd, url, direction, shortLabel, emphasis, ratio };
+    return { rank, title, heat, label, cat, cats, isAd, url, direction, shortLabel, emphasis, ratio };
   });
 
   if (hasBaseline && prev) {
@@ -502,11 +508,28 @@ function computeSsrLatestHour(dayCompact) {
     }
   }
 
-  return { curr, hasBaseline, gapHours, compareFrom, crossDay, stats, entries };
+  return { curr, hasBaseline, gapHours, compareFrom, crossDay, stats, categories, pinned: curr.p || [], entries };
 }
 
 function renderSsrList(ssr) {
   if (!ssr || !ssr.entries.length) return '';
+
+  const pinnedHtml = ssr.pinned && ssr.pinned.length
+    ? ssr.pinned.map(p => `<div class="tl-pinned-bar"><span class="tl-pinned-tag">\u7f6e\u9876</span><a target="_blank" rel="noopener" href="${escapeHtml(p[1] || buildStandardWeiboUrl(p[0]))}">${escapeHtml(p[0])}</a></div>`).join('')
+    : '';
+
+  const catKeys = Object.keys(ssr.categories || {});
+  let catBarHtml = '';
+  if (catKeys.length || (ssr.stats && ssr.stats.adCount > 0)) {
+    const catBtns = catKeys.sort((a, b) => ssr.categories[b] - ssr.categories[a]).slice(0, 8).map(cat =>
+      `<button type="button" class="tl-pill" data-action="pick-cat" data-cat="${escapeHtml(cat)}">${escapeHtml(cat)} <span class="tl-pill__n">${ssr.categories[cat]}</span></button>`
+    ).join('');
+    const adBtn = ssr.stats && ssr.stats.adCount > 0
+      ? `<button type="button" class="tl-pill" data-action="toggle-ads">\u8fc7\u6ee4\u5e7f\u544a (${ssr.stats.adCount})</button>`
+      : '';
+    catBarHtml = `<div class="tl-cat-bar">${catBtns}${adBtn}</div>`;
+  }
+
   const itemsHtml = ssr.entries.map(e => {
     const trendHtml = e.direction !== 'none'
       ? `<span class="tl-trend tl-trend--${e.direction}">${escapeHtml(e.shortLabel)}</span>`
@@ -516,12 +539,15 @@ function renderSsrList(ssr) {
       : '<span class="tl-heat-cell tl-heat-cell--empty" aria-hidden="true"></span>';
     const deltaHtml = '<span class="tl-heat-delta tl-heat-delta--empty" aria-hidden="true"></span>';
     const labelHtml = e.label
-      ? `<span class="tl-wb-tag">${escapeHtml(e.label)}</span>`
+      ? `<span class="tl-wb-tag${e.isAd ? ' tl-wb-tag--ad' : ''}">${escapeHtml(e.label)}</span>`
+      : (e.isAd ? '<span class="tl-wb-tag tl-wb-tag--ad">\u5546</span>' : '');
+    const catHtml = e.cats && e.cats.length
+      ? e.cats.slice(0, 2).map(c => `<span class="tl-cat-tag">${escapeHtml(c)}</span>`).join('')
       : '';
-    return `<li class="tl-row" data-rank="${e.rank}" data-trend="${e.direction}" data-emphasis="${e.emphasis}" data-row-title="${escapeHtml(e.title)}"><span class="tl-rank" aria-hidden="true">${e.rank}</span><div class="tl-row__main"><a class="tl-row__link" target="_blank" rel="noopener" href="${escapeHtml(e.url)}">${escapeHtml(e.title)}</a>${labelHtml}</div><div class="tl-row__meta">${trendHtml}${heatHtml}${deltaHtml}</div></li>`;
+    return `<li class="tl-row" data-rank="${e.rank}" data-trend="${e.direction}" data-emphasis="${e.emphasis}" data-row-title="${escapeHtml(e.title)}"><span class="tl-rank" aria-hidden="true">${e.rank}</span><div class="tl-row__main"><a class="tl-row__link" target="_blank" rel="noopener" href="${escapeHtml(e.url)}">${escapeHtml(e.title)}</a>${labelHtml}${catHtml}</div><div class="tl-row__meta">${trendHtml}${heatHtml}${deltaHtml}</div></li>`;
   }).join('\n');
 
-  return `<ol class="tl-list" data-ssr="1">\n${itemsHtml}\n</ol>`;
+  return `${pinnedHtml}${catBarHtml}<ol class="tl-list" data-ssr="1">\n${itemsHtml}\n</ol>`;
 }
 
 function renderTopListPage(hexo) {
@@ -757,7 +783,11 @@ hexo.extend.filter.register('after_render:html', function(str, data) {
   if (!days.length) return str;
   const latestDay = days[0];
   const updatedText = (latestDay.latestUpdatedAt || latestDay.dateKey).replace(/:\d{2}$/, '');
-  const statsHtml = `<div class="tl-banner-stats" data-tl-banner-stats="1"><span id="busuanzi_container_page_pv" class="tl-banner-views" style="display: none"><i class="iconfont icon-eye" aria-hidden="true"></i><span>\u9605\u8bfb <strong id="busuanzi_value_page_pv"></strong> \u6b21</span></span><span class="tl-banner-stats__sep tl-banner-views-sep" style="display: none">&middot;</span><span>\u66f4\u65b0 <strong>${escapeHtml(updatedText)}</strong></span><span class="tl-banner-stats__sep">&middot;</span><span><strong>${indexPayload.totalDays}</strong> \u5929 / <strong>${indexPayload.totalHours}</strong> \u65f6\u6bb5</span></div>`;
+  const yrMatch = updatedText.match(/^(\d{4}-)(.+)$/);
+  const updatedHtml = yrMatch
+    ? `<span class="tl-banner-yr">${escapeHtml(yrMatch[1])}</span>${escapeHtml(yrMatch[2])}`
+    : escapeHtml(updatedText);
+  const statsHtml = `<div class="tl-banner-stats" data-tl-banner-stats="1"><span id="busuanzi_container_page_pv" class="tl-banner-views" style="display: none"><i class="iconfont icon-eye" aria-hidden="true"></i><span><span class="tl-banner-label">\u9605\u8bfb </span><strong id="busuanzi_value_page_pv"></strong> \u6b21</span></span><span class="tl-banner-stats__sep tl-banner-views-sep" style="display: none">&middot;</span><span><span class="tl-banner-label">\u66f4\u65b0 </span><strong>${updatedHtml}</strong></span><span class="tl-banner-stats__sep">&middot;</span><span><strong>${indexPayload.totalDays}</strong> \u5929<span class="tl-banner-hours"> / <strong>${indexPayload.totalHours}</strong> \u65f6\u6bb5</span></span></div>`;
   return str.replace(
     /(<span id="subtitle">[\s\S]*?<\/span>\s*<\/div>)/,
     `$1\n        ${statsHtml}`

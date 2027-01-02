@@ -2,6 +2,9 @@ name: 微博热搜手动补采
 
 on:
   workflow_dispatch:
+  # 如需启用云端每小时自动补采，可取消下方注释（注意避免与本地定时推送冲突）：
+  # schedule:
+  #   - cron: "3 * * * *"
 
 permissions:
   contents: write
@@ -19,7 +22,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: hexo_v2.0
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: 配置 Python
         uses: actions/setup-python@v6

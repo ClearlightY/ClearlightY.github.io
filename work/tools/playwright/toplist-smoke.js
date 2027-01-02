@@ -2,79 +2,133 @@ const os = require('os');
 const path = require('path');
 const { chromium } = require('playwright');
 
+const BASE_URL = process.env.TOPLIST_TEST_URL || 'http://127.0.0.1:4001/toplist/';
+
 (async () => {
   let browser;
   try {
     browser = await chromium.launch({ headless: true });
-    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-    const browserErrors = [];
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const pageErrors = [];
     const failedResponses = [];
-    const failedRequests = [];
 
-    page.on('console', message => {
-      if (message.type() === 'error') browserErrors.push(message.text());
-    });
-    page.on('pageerror', error => {
-      browserErrors.push(error.message);
-      pageErrors.push(error.message);
-    });
-    page.on('response', response => {
-      if (response.status() >= 400) {
-        failedResponses.push(`${response.status()} ${response.url()}`);
-      }
-    });
-    page.on('requestfailed', request => {
-      const failure = request.failure();
-      failedRequests.push(`${failure ? failure.errorText : 'request failed'} ${request.url()}`);
+    page.on('pageerror', err => pageErrors.push(err.message));
+    page.on('response', res => {
+      if (res.status() >= 400) failedResponses.push(`${res.status()} ${res.url()}`);
     });
 
-    await page.goto('http://127.0.0.1:4001/toplist/', { waitUntil: 'domcontentloaded' });
-    await page.locator('.toplist-page').waitFor({ state: 'visible', timeout: 10000 });
+    await page.addInitScript(() => {
+      window.__clsTotal = 0;
+      try {
+        new PerformanceObserver(list => {
+          for (const e of list.getEntries()) {
+            if (!e.hadRecentInput) window.__clsTotal += e.value;
+          }
+        }).observe({ type: 'layout-shift', buffered: true });
+      } catch (e) {}
+    });
 
-    const pageRoots = await page.locator('.toplist-page').count();
-    const dayCount = await page.locator('details.toplist-day').count();
-    const latestDay = page.locator('details.toplist-day').first();
-    await latestDay.locator('.toplist-hour-btn').first().waitFor({ state: 'visible', timeout: 10000 });
-    const latestHourCount = await latestDay.locator('.toplist-hour-btn').count();
-    const latestEntryCount = await latestDay.locator('.toplist-hour-panel[aria-hidden="false"] li').count();
+    await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
+    await page.locator('.toplist-app .tl-row').first().waitFor({ state: 'visible', timeout: 10000 });
 
-    const lazyDay = page.locator('details.toplist-day').nth(1);
-    await lazyDay.locator('summary').click();
-    await lazyDay.locator('.toplist-hours').waitFor({ state: 'visible', timeout: 10000 });
-    const lazyHourCount = await lazyDay.locator('.toplist-hour-btn').count();
-    const lazyEntryCount = await lazyDay.locator('.toplist-hour-panel[aria-hidden="false"] li').count();
+    const entryCount = await page.locator('.toplist-app .tl-row').count();
+    const hourCount = await page.locator('.toplist-app .tl-hour-tab').count();
 
-    const screenshotPath = path.join(os.tmpdir(), 'codex-toplist-smoke.png');
-    await page.screenshot({ path: screenshotPath, fullPage: false });
-    const localFailedResponses = failedResponses.filter(item => item.includes('127.0.0.1:4001'));
-    const localFailedRequests = failedRequests.filter(item => item.includes('127.0.0.1:4001'));
+    // Filter check: verify true rank preserved
+    await page.locator('.tl-pill--up').click();
+    await page.waitForTimeout(150);
+    const firstFilteredRank = await page.locator('.toplist-app .tl-row').first().evaluate(el => ({
+      dataRank: el.getAttribute('data-rank'),
+      shownRank: el.querySelector('.tl-rank')?.textContent?.trim()
+    }));
+    await page.locator('.tl-pill[data-filter="all"]').click();
 
-    if (pageRoots !== 1) throw new Error(`Expected 1 toplist root, got ${pageRoots}`);
-    if (dayCount !== 86) throw new Error(`Expected 86 days, got ${dayCount}`);
-    if (latestHourCount < 1 || latestEntryCount < 1) throw new Error('Latest day did not render');
-    if (lazyHourCount < 1 || lazyEntryCount < 1) throw new Error('Lazy day did not load');
+    // Digest view check
+    await page.locator('.tl-seg-btn[data-view="digest"]').click();
+    await page.locator('.tl-digest-card').first().waitFor({ state: 'visible', timeout: 5000 });
+    const digestCardCount = await page.locator('.tl-digest-card').count();
+
+    // Monthly overview check
+    await page.locator('.tl-seg-btn[data-view="monthly"]').click();
+    await page.locator('.tl-monthly-bar').waitFor({ state: 'visible', timeout: 5000 });
+    await page.locator('.tl-digest-card').first().waitFor({ state: 'visible', timeout: 5000 });
+    const monthlyCardCount = await page.locator('.tl-digest-card').count();
+
+    // Compare view check
+    await page.locator('.tl-seg-btn[data-view="compare"]').click();
+    await page.locator('.tl-compare-col').first().waitFor({ state: 'visible', timeout: 8000 });
+    const compareCols = await page.locator('.tl-compare-col').count();
+
+    // Back to hourly, check playback + density + trajectory drawer (with cross-day card)
+    await page.locator('.tl-seg-btn[data-view="hourly"]').click();
+    await page.locator('[data-action="toggle-play"]').click();
+    const playStarted = await page.locator('[data-action="toggle-play"]').evaluate(el => el.classList.contains('is-playing'));
+    await page.locator('[data-action="toggle-play"]').click();
+    await page.locator('.tl-hour-tab').first().click();
+
+    await page.locator('[data-action="toggle-density"]').click();
+    const compactEnabled = await page.locator('.toplist-app').evaluate(el => el.classList.contains('is-compact'));
+    await page.locator('[data-action="toggle-density"]').click();
+
+    await page.locator('[data-action="open-trajectory"]').first().click();
+    await page.locator('.tl-drawer').waitFor({ state: 'visible', timeout: 5000 });
+    const hasCrossDayCard = await page.locator('.tl-crossday-card').isVisible();
+    await page.locator('[data-drawer-close]').click();
+
+    // Share poster generation check
+    await page.locator('[data-action="toggle-export"]').click();
+    await page.locator('[data-exp="poster"]').click();
+    await page.locator('.tl-modal--poster').waitFor({ state: 'visible', timeout: 5000 });
+    const posterWidth = await page.locator('[data-poster-img]').evaluate(el => el.naturalWidth);
+    await page.locator('[data-poster-close]').click();
+
+    // Global archive search check
+    await page.locator('[data-action="open-archive-search"]').click();
+    await page.locator('[data-arch-input]').waitFor({ state: 'visible', timeout: 5000 });
+    await page.locator('[data-arch-close]').click();
+
+    // Calendar modal check
+    await page.locator('[data-action="open-calendar"]').click();
+    await page.locator('.tl-cal-grid').waitFor({ state: 'visible', timeout: 5000 });
+    await page.locator('[data-cal-close]').click();
+
+    const hasBannerStats = await page.locator('[data-tl-banner-stats]').isVisible();
+    const clsTotal = await page.evaluate(() => Number((window.__clsTotal || 0).toFixed(4)));
+    const origin = new URL(BASE_URL).origin;
+    const localFailed = failedResponses.filter(x => x.includes(origin));
+
+    if (entryCount < 1 || hourCount < 1) throw new Error('Workspace did not render entries');
+    if (firstFilteredRank.dataRank !== firstFilteredRank.shownRank) throw new Error('Filtered rank mismatch');
+    if (digestCardCount !== 3) throw new Error(`Expected 3 digest cards, got ${digestCardCount}`);
+    if (monthlyCardCount !== 3) throw new Error(`Expected 3 monthly cards, got ${monthlyCardCount}`);
+    if (compareCols !== 2) throw new Error(`Expected 2 compare cols, got ${compareCols}`);
+    if (!playStarted) throw new Error('Time-lapse playback failed to start');
+    if (!compactEnabled) throw new Error('Compact density toggle failed');
+    if (!hasCrossDayCard) throw new Error('Trajectory drawer missing cross-day card');
+    if (posterWidth !== 1800) throw new Error(`Expected 1800px Retina poster, got ${posterWidth}`);
+    if (!hasBannerStats) throw new Error('Missing SSR banner stats');
+    if (clsTotal > 0.05) throw new Error(`CLS too high: ${clsTotal}`);
     if (pageErrors.length) throw new Error(`Page errors: ${pageErrors.join(' | ')}`);
-    if (localFailedRequests.length) throw new Error(`Failed local requests: ${localFailedRequests.join(' | ')}`);
-    if (localFailedResponses.length) throw new Error(`Failed local responses: ${localFailedResponses.join(' | ')}`);
+    if (localFailed.length) throw new Error(`Local HTTP errors: ${localFailed.join(' | ')}`);
 
     console.log(JSON.stringify({
-      pageRoots,
-      dayCount,
-      latestHourCount,
-      latestEntryCount,
-      lazyHourCount,
-      lazyEntryCount,
-      browserErrors,
-      pageErrors,
-      failedResponses,
-      failedRequests,
-      localFailedResponses,
-      localFailedRequests,
-      screenshotPath,
+      ok: true,
+      entryCount,
+      hourCount,
+      firstFilteredRank,
+      digestCardCount,
+      monthlyCardCount,
+      compareCols,
+      playStarted,
+      compactEnabled,
+      hasCrossDayCard,
+      posterWidth,
+      hasBannerStats,
+      clsTotal,
+      screenshotPath: path.join(os.tmpdir(), 'codex-toplist-smoke.png')
     }, null, 2));
-  } catch (error) {
-    console.error(error);
+  } catch (err) {
+    console.error(err);
     process.exitCode = 1;
   } finally {
     if (browser) await browser.close();

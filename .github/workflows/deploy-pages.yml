@@ -26,7 +26,7 @@ jobs:
       - name: 检出 Hexo 源码
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: 配置 Node.js
         uses: actions/setup-node@v6

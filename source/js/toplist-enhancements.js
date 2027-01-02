@@ -238,6 +238,7 @@
     var heat = Number(tuple[1]) || 0;
     var label = tuple[2] || '';
     var cat = tuple[3] || '';
+    var cats = cat ? String(cat).split(/[,，、\/]+/).map(function(s) { return s.trim(); }).filter(Boolean) : [];
     var isAd = !!tuple[4];
     var url = tuple[5] || buildWeiboUrl(title);
     return {
@@ -246,6 +247,7 @@
       heat: heat,
       label: label,
       cat: cat,
+      cats: cats,
       isAd: isAd,
       url: url
     };
@@ -474,7 +476,9 @@
       var e = expandTuple(tuple, index + 1);
       currentTitles[e.title] = true;
       if (e.isAd) stats.adCount += 1;
-      if (e.cat) categories[e.cat] = (categories[e.cat] || 0) + 1;
+      for (var ci = 0; ci < e.cats.length; ci++) {
+        categories[e.cats[ci]] = (categories[e.cats[ci]] || 0) + 1;
+      }
       e.isWatchHit = matchesKeywords(e.title, appState.prefs.watchlist);
       e.isMuted = matchesKeywords(e.title, appState.prefs.mutelist);
       if (e.isWatchHit) stats.watchHits += 1;
@@ -1154,7 +1158,7 @@
         return false;
       }
       if (appState.hideAds && item.isAd) return false;
-      if (appState.category && item.cat !== appState.category) return false;
+      if (appState.category && (!item.cats || item.cats.indexOf(appState.category) === -1)) return false;
 
       if (appState.filter === 'changes' && (item.direction === 'same' || item.direction === 'none')) return false;
       if (appState.filter === 'new' && item.direction !== 'new') return false;
@@ -1194,7 +1198,9 @@
     var labelHtml = e.label
       ? '<span class="tl-wb-tag' + (e.isAd ? ' tl-wb-tag--ad' : '') + '">' + esc(e.label) + '</span>'
       : (e.isAd ? '<span class="tl-wb-tag tl-wb-tag--ad">\u5546</span>' : '');
-    var catHtml = e.cat ? '<span class="tl-cat-tag">' + esc(e.cat) + '</span>' : '';
+    var catHtml = e.cats && e.cats.length
+      ? e.cats.slice(0, 2).map(function(c) { return '<span class="tl-cat-tag">' + esc(c) + '</span>'; }).join('')
+      : '';
     var watchHtml = e.isWatchHit ? '<span class="tl-watch-star" title="\u547d\u4e2d\u5173\u6ce8\u8bcd">\u2605</span>' : '';
 
     var trendHtml = e.direction !== 'none'
@@ -1808,11 +1814,12 @@
           '<div class="tl-kpi-card"><span class="tl-kpi-card__label">\u6700\u70ed\u65e5\u671f</span><strong class="tl-kpi-card__value">' + esc(hottestDay ? hottestDay.d.slice(5) : '--') + '</strong><span class="tl-kpi-card__note">' + esc(hottestDay ? (formatHeatShort(hottestDay.m) + ' \u00b7 ' + (hottestDay.top || '')) : '') + '</span></div>' +
         '</div>';
 
-      var chartHtml =
-        '<div class="tl-chart-card">' +
-          '<div class="tl-chart-card__head"><h3 class="tl-chart-card__title">' + esc(curMonth) + ' \u6bcf\u65e5\u5cf0\u503c\u70ed\u5ea6\u8d70\u52bf</h3><span class="tl-chart-card__sub">\u70b9\u51fb\u4efb\u610f\u65e5\u671f\u67f1\u6761\u8df3\u8f6c\u8be5\u65e5\u699c\u5355</span></div>' +
-          renderMonthlyActivitySvg(monthDays) +
-        '</div>';
+      var chartHtml = monthDays.length >= 3
+        ? '<div class="tl-chart-card">' +
+            '<div class="tl-chart-card__head"><h3 class="tl-chart-card__title">' + esc(curMonth) + ' \u6bcf\u65e5\u5cf0\u503c\u70ed\u5ea6\u8d70\u52bf</h3><span class="tl-chart-card__sub">\u70b9\u51fb\u4efb\u610f\u65e5\u671f\u67f1\u6761\u8df3\u8f6c\u8be5\u65e5\u699c\u5355</span></div>' +
+            renderMonthlyActivitySvg(monthDays) +
+          '</div>'
+        : '';
 
       function buildMonthlyItem(item, idx, rightHtml, subText) {
         return '<div class="tl-digest-item" data-action="jump-topic-from-monthly" data-month-jump-date="' + esc(item.peakDay) + '" data-month-jump-hour="' + esc(item.peakHour) + '" data-title="' + esc(item.title) + '">' +
@@ -2071,6 +2078,7 @@
       if (pickBtn) {
         var picked = pickBtn.getAttribute('data-cal-pick');
         closeOverlay();
+        if (appState.view === 'monthly') appState.view = 'hourly';
         selectDate(picked);
       }
     });
@@ -2707,7 +2715,7 @@
       // Topic title
       ctx.font = '600 22px ' + fontBase;
       ctx.fillStyle = isDark ? '#f1f5f9' : '#0f172a';
-      var titleMaxW = cardW - 355;
+      var titleMaxW = cardW - 368;
       ctx.fillText(truncateCanvasText(ctx, r.title, titleMaxW), padX + 78, y + 42);
 
       // Trend pill
@@ -2717,14 +2725,15 @@
         if (r.direction === 'new') { tBg = isDark ? 'rgba(99,102,241,0.24)' : 'rgba(79,70,229,0.1)'; tFg = isDark ? '#a5b4fc' : '#4f46e5'; }
         else if (r.direction === 'up') { tBg = isDark ? 'rgba(16,185,129,0.22)' : 'rgba(16,185,129,0.12)'; tFg = isDark ? '#34d399' : '#047857'; }
         else if (r.direction === 'down') { tBg = isDark ? 'rgba(244,63,94,0.22)' : 'rgba(244,63,94,0.11)'; tFg = isDark ? '#fda4af' : '#be123c'; }
-        var pillX = padX + cardW - 252;
-        canvasRoundRect(ctx, pillX, y + 25, 84, 32, 16);
+        var pillW2 = 96;
+        var pillX = padX + cardW - 264;
+        canvasRoundRect(ctx, pillX, y + 25, pillW2, 32, 16);
         ctx.fillStyle = tBg;
         ctx.fill();
-        ctx.font = '700 15px ' + fontBase;
+        ctx.font = '700 14.5px ' + fontBase;
         ctx.fillStyle = tFg;
         ctx.textAlign = 'center';
-        ctx.fillText(r.shortLabel, pillX + 42, y + 41);
+        ctx.fillText(r.shortLabel, pillX + pillW2 / 2, y + 41);
         ctx.textAlign = 'left';
       }
 
@@ -2774,115 +2783,171 @@
     ctx.textAlign = 'left';
   }
 
-  function openSharePosterModal() {
+  function resolvePosterPayload() {
     var dayData = appState.dayCache[appState.currentDate];
-    if (!dayData) return;
-    var snap = computeHourSnapshot(dayData, appState.currentHour);
-    if (!snap) return;
-    var rows = filterAndSortItems(snap).items.slice(0, 10);
-    if (!rows.length) {
-      showToast('\u5f53\u524d\u699c\u5355\u65e0\u53ef\u751f\u6210\u7684\u6570\u636e');
-      return;
+    if (appState.view === 'monthly' && appState.monthlyKey) {
+      var mk = appState.monthlyKey;
+      return fetchSearchMonth(mk).then(function(mData) {
+        var recs = (mData && Array.isArray(mData.t) ? mData.t : []).slice().sort(function(a, b) {
+          return (Number(b[2]) || 0) - (Number(a[2]) || 0) || (Number(a[1]) || 50) - (Number(b[1]) || 50);
+        });
+        var top10 = recs.slice(0, 10).map(function(r, idx) {
+          return {
+            rank: idx + 1,
+            title: r[0] || '',
+            heat: Number(r[2]) || 0,
+            direction: 'up',
+            shortLabel: (mk.slice(5) + '-' + (r[6] || '01')) + ' #' + (Number(r[1]) || 1)
+          };
+        });
+        if (!top10.length) return null;
+        return {
+          filename: 'weibo_toplist_monthly_' + mk + '.png',
+          title: '\u5fae\u535a\u70ed\u641c \u00b7 \u6708\u5ea6\u7206\u70b9 TOP10',
+          badgeText: mk + ' \u6708\u5ea6\u603b\u89c8',
+          subtitle: '\u672c\u6708\u72ec\u7acb\u8bdd\u9898 ' + formatHeat(recs.length) + ' \u6761 \u00b7 \u5cf0\u503c ' + formatHeatShort(top10[0].heat),
+          rows: top10
+        };
+      });
     }
 
-    stopPlayback();
-    closeOverlay();
-    appState.lastFocus = document.activeElement;
-    appState.activeOverlay = 'poster';
-    var portal = ensurePortal();
-    lockScroll();
+    if (appState.view === 'digest' && dayData) {
+      var digest = computeDailyDigest(dayData);
+      if (!digest || !digest.topDominant.length) return Promise.resolve(null);
+      var dRows = digest.topDominant.slice(0, 10).map(function(t, idx) {
+        return {
+          rank: idx + 1,
+          title: t.title,
+          heat: t.maxHeat,
+          direction: 'new',
+          shortLabel: t.hoursCount + 'h \u00b7 #' + t.bestRank
+        };
+      });
+      return Promise.resolve({
+        filename: 'weibo_toplist_digest_' + dayData.d + '.png',
+        title: '\u5fae\u535a\u70ed\u641c \u00b7 \u5f53\u65e5\u7cbe\u534e TOP10',
+        badgeText: dayData.d + ' \u5168\u65e5\u9738\u699c',
+        subtitle: '\u6536\u5f55 ' + digest.hourCount + ' \u65f6\u6bb5 \u00b7 \u72ec\u7acb\u8bdd\u9898 ' + digest.uniqueCount + ' \u6761 \u00b7 \u5cf0\u503c ' + (digest.peakTopic ? formatHeatShort(digest.peakTopic.maxHeat) : '--'),
+        rows: dRows
+      });
+    }
 
-    var isSiteDark = document.documentElement.getAttribute('data-user-color-scheme') === 'dark';
-    var posterTheme = isSiteDark ? 'dark' : 'light';
+    if (!dayData) return Promise.resolve(null);
+    var snap = computeHourSnapshot(dayData, appState.currentHour);
+    if (!snap) return Promise.resolve(null);
+    var rows = filterAndSortItems(snap).items.slice(0, 10);
+    if (!rows.length) return Promise.resolve(null);
     var stamp = dayData.d + '_' + snap.hour.replace(':', '');
-    var payload = {
+    return Promise.resolve({
+      filename: 'weibo_toplist_top10_' + stamp + '.png',
       title: '\u5fae\u535a\u70ed\u641c\u699c TOP10',
       badgeText: dayData.d + '  ' + snap.hour,
       subtitle: (snap.hasBaseline ? (snap.compareText + ' \u00b7 NEW ' + snap.stats.new + ' \u00b7 \u4e0a\u5347 ' + snap.stats.up) : '\u5b9e\u65f6\u70ed\u641c\u5feb\u7167'),
       rows: rows
-    };
+    });
+  }
 
-    var backdrop = document.createElement('div');
-    backdrop.className = 'tl-backdrop';
-    backdrop.addEventListener('click', closeOverlay);
+  function openSharePosterModal() {
+    resolvePosterPayload().then(function(payload) {
+      if (!payload || !payload.rows || !payload.rows.length) {
+        showToast('\u5f53\u524d\u89c6\u56fe\u6682\u65e0\u53ef\u751f\u6210\u7684\u6570\u636e');
+        return;
+      }
 
-    var modal = document.createElement('div');
-    modal.className = 'tl-modal tl-modal--poster';
-    modal.setAttribute('role', 'dialog');
-    modal.setAttribute('aria-modal', 'true');
-    modal.setAttribute('aria-label', '\u751f\u6210 Top10 \u5206\u4eab\u6d77\u62a5');
+      stopPlayback();
+      closeOverlay();
+      appState.lastFocus = document.activeElement;
+      appState.activeOverlay = 'poster';
+      var portal = ensurePortal();
+      lockScroll();
 
-    modal.innerHTML =
-      '<div class="tl-modal__head">' +
-        '<div><h3 class="tl-modal__title">\u5206\u4eab\u6d77\u62a5\u9884\u89c8</h3><p class="tl-modal__sub">2x \u9ad8\u6e05 PNG \u00b7 \u7eaf\u672c\u5730 Canvas \u5b9e\u65f6\u7ed8\u5236</p></div>' +
-        '<button type="button" class="tl-modal__close" data-poster-close aria-label="\u5173\u95ed">&times;</button>' +
-      '</div>' +
-      '<div class="tl-modal__body">' +
-        '<div class="tl-poster-toolbar">' +
-          '<div class="tl-segmented">' +
-            '<button type="button" class="tl-seg-btn' + (posterTheme === 'light' ? ' is-active' : '') + '" data-poster-theme="light">\u6e05\u65b0\u767d\u663c</button>' +
-            '<button type="button" class="tl-seg-btn' + (posterTheme === 'dark' ? ' is-active' : '') + '" data-poster-theme="dark">\u6df1\u9083\u591c\u8272</button>' +
-          '</div>' +
-          '<div class="tl-poster-actions">' +
-            '<button type="button" class="tl-float-btn" data-poster-copy>\ud83d\udccb \u590d\u5236\u56fe\u7247</button>' +
-            '<button type="button" class="tl-float-btn tl-float-btn--primary" data-poster-download>\u2b07 \u4e0b\u8f7d PNG</button>' +
-          '</div>' +
+      var isSiteDark = document.documentElement.getAttribute('data-user-color-scheme') === 'dark';
+      var posterTheme = isSiteDark ? 'dark' : 'light';
+
+      var backdrop = document.createElement('div');
+      backdrop.className = 'tl-backdrop';
+      backdrop.addEventListener('click', closeOverlay);
+
+      var modal = document.createElement('div');
+      modal.className = 'tl-modal tl-modal--poster';
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
+      modal.setAttribute('aria-label', '\u751f\u6210 Top10 \u5206\u4eab\u6d77\u62a5');
+
+      modal.innerHTML =
+        '<div class="tl-modal__head">' +
+          '<div><h3 class="tl-modal__title">\u5206\u4eab\u6d77\u62a5\u9884\u89c8</h3><p class="tl-modal__sub">' + esc(payload.title) + ' \u00b7 2x \u9ad8\u6e05 PNG</p></div>' +
+          '<button type="button" class="tl-modal__close" data-poster-close aria-label="\u5173\u95ed">&times;</button>' +
         '</div>' +
-        '<div class="tl-poster-preview-wrap"><img class="tl-poster-img" data-poster-img alt="\u5fae\u535a\u70ed\u641c\u5206\u4eab\u6d77\u62a5\u9884\u89c8"/></div>' +
-      '</div>';
+        '<div class="tl-modal__body">' +
+          '<div class="tl-poster-toolbar">' +
+            '<div class="tl-segmented">' +
+              '<button type="button" class="tl-seg-btn' + (posterTheme === 'light' ? ' is-active' : '') + '" data-poster-theme="light">\u6e05\u65b0\u767d\u663c</button>' +
+              '<button type="button" class="tl-seg-btn' + (posterTheme === 'dark' ? ' is-active' : '') + '" data-poster-theme="dark">\u6df1\u9083\u591c\u8272</button>' +
+            '</div>' +
+            '<div class="tl-poster-actions">' +
+              '<button type="button" class="tl-float-btn" data-poster-copy>\ud83d\udccb \u590d\u5236\u56fe\u7247</button>' +
+              '<button type="button" class="tl-float-btn tl-float-btn--primary" data-poster-download>\u2b07 \u4e0b\u8f7d PNG</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="tl-poster-preview-wrap"><img class="tl-poster-img" data-poster-img alt="\u5fae\u535a\u70ed\u641c\u5206\u4eab\u6d77\u62a5\u9884\u89c8"/></div>' +
+        '</div>';
 
-    var offscreen = document.createElement('canvas');
-    var imgEl = modal.querySelector('[data-poster-img]');
+      var offscreen = document.createElement('canvas');
+      var imgEl = modal.querySelector('[data-poster-img]');
 
-    function updatePoster() {
-      drawSharePosterCanvas(offscreen, payload, posterTheme);
-      imgEl.src = offscreen.toDataURL('image/png');
-      var themeBtns = modal.querySelectorAll('[data-poster-theme]');
-      for (var t = 0; t < themeBtns.length; t++) {
-        themeBtns[t].classList.toggle('is-active', themeBtns[t].getAttribute('data-poster-theme') === posterTheme);
-      }
-    }
-
-    updatePoster();
-
-    modal.addEventListener('click', function(e) {
-      if (e.target.closest('[data-poster-close]')) { closeOverlay(); return; }
-      var thBtn = e.target.closest('[data-poster-theme]');
-      if (thBtn) {
-        posterTheme = thBtn.getAttribute('data-poster-theme');
-        updatePoster();
-        return;
-      }
-      if (e.target.closest('[data-poster-download]')) {
-        var a = document.createElement('a');
-        a.href = offscreen.toDataURL('image/png');
-        a.download = 'weibo_toplist_top10_' + stamp + '.png';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        showToast('\u5df2\u5f00\u59cb\u4e0b\u8f7d PNG \u6d77\u62a5');
-        return;
-      }
-      if (e.target.closest('[data-poster-copy]')) {
-        if (navigator.clipboard && typeof navigator.clipboard.write === 'function' && typeof window.ClipboardItem === 'function') {
-          offscreen.toBlob(function(blob) {
-            if (!blob) { showToast('\u590d\u5236\u5931\u8d25\uff0c\u8bf7\u70b9\u51fb\u4e0b\u8f7d PNG'); return; }
-            navigator.clipboard.write([new window.ClipboardItem({ 'image/png': blob })]).then(function() {
-              showToast('\u6d77\u62a5\u5df2\u590d\u5236\u5230\u526a\u8d34\u677f');
-            }).catch(function() {
-              showToast('\u6d4f\u89c8\u5668\u4e0d\u5141\u8bb8\u590d\u5236\u56fe\u7247\uff0c\u8bf7\u70b9\u51fb\u4e0b\u8f7d PNG');
-            });
-          }, 'image/png');
-        } else {
-          showToast('\u5f53\u524d\u6d4f\u89c8\u5668\u4e0d\u652f\u6301\u590d\u5236\u56fe\u7247\uff0c\u8bf7\u70b9\u51fb\u4e0b\u8f7d PNG');
+      function updatePoster() {
+        drawSharePosterCanvas(offscreen, payload, posterTheme);
+        imgEl.src = offscreen.toDataURL('image/png');
+        var themeBtns = modal.querySelectorAll('[data-poster-theme]');
+        for (var t = 0; t < themeBtns.length; t++) {
+          themeBtns[t].classList.toggle('is-active', themeBtns[t].getAttribute('data-poster-theme') === posterTheme);
         }
       }
-    });
 
-    portal.appendChild(backdrop);
-    portal.appendChild(modal);
-    var closeBtn = modal.querySelector('[data-poster-close]');
-    if (closeBtn) closeBtn.focus();
+      updatePoster();
+
+      modal.addEventListener('click', function(e) {
+        if (e.target.closest('[data-poster-close]')) { closeOverlay(); return; }
+        var thBtn = e.target.closest('[data-poster-theme]');
+        if (thBtn) {
+          posterTheme = thBtn.getAttribute('data-poster-theme');
+          updatePoster();
+          return;
+        }
+        if (e.target.closest('[data-poster-download]')) {
+          var a = document.createElement('a');
+          a.href = offscreen.toDataURL('image/png');
+          a.download = payload.filename;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          showToast('\u5df2\u5f00\u59cb\u4e0b\u8f7d PNG \u6d77\u62a5');
+          return;
+        }
+        if (e.target.closest('[data-poster-copy]')) {
+          if (navigator.clipboard && typeof navigator.clipboard.write === 'function' && typeof window.ClipboardItem === 'function') {
+            offscreen.toBlob(function(blob) {
+              if (!blob) { showToast('\u590d\u5236\u5931\u8d25\uff0c\u8bf7\u70b9\u51fb\u4e0b\u8f7d PNG'); return; }
+              navigator.clipboard.write([new window.ClipboardItem({ 'image/png': blob })]).then(function() {
+                showToast('\u6d77\u62a5\u5df2\u590d\u5236\u5230\u526a\u8d34\u677f');
+              }).catch(function() {
+                showToast('\u6d4f\u89c8\u5668\u4e0d\u5141\u8bb8\u590d\u5236\u56fe\u7247\uff0c\u8bf7\u70b9\u51fb\u4e0b\u8f7d PNG');
+              });
+            }, 'image/png');
+          } else {
+            showToast('\u5f53\u524d\u6d4f\u89c8\u5668\u4e0d\u652f\u6301\u590d\u5236\u56fe\u7247\uff0c\u8bf7\u70b9\u51fb\u4e0b\u8f7d PNG');
+          }
+        }
+      });
+
+      portal.appendChild(backdrop);
+      portal.appendChild(modal);
+      var closeBtn = modal.querySelector('[data-poster-close]');
+      if (closeBtn) closeBtn.focus();
+    }).catch(function() {
+      showToast('\u751f\u6210\u6d77\u62a5\u5931\u8d25\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5');
+    });
   }
 
   function openExportPopover(anchor) {
@@ -2892,9 +2957,12 @@
     var pop = document.createElement('div');
     pop.className = 'tl-popover';
     pop.style.top = Math.min(window.innerHeight - 230, rect.bottom + 6) + 'px';
-    pop.style.left = Math.max(12, Math.min(window.innerWidth - 224, rect.right - 210)) + 'px';
+    pop.style.left = Math.max(12, Math.min(window.innerWidth - 228, rect.right - 216)) + 'px';
+    var posterLabel = appState.view === 'digest'
+      ? '\ud83d\uddbc\ufe0f \u751f\u6210\u5f53\u65e5\u7cbe\u534e\u6d77\u62a5'
+      : (appState.view === 'monthly' ? '\ud83d\uddbc\ufe0f \u751f\u6210\u6708\u5ea6\u7206\u70b9\u6d77\u62a5' : '\ud83d\uddbc\ufe0f \u751f\u6210 Top10 \u5206\u4eab\u6d77\u62a5');
     pop.innerHTML =
-      '<button type="button" class="tl-popover-item" data-exp="poster">\ud83d\uddbc\ufe0f \u751f\u6210 Top10 \u5206\u4eab\u6d77\u62a5</button>' +
+      '<button type="button" class="tl-popover-item" data-exp="poster">' + posterLabel + '</button>' +
       '<button type="button" class="tl-popover-item" data-exp="link">\ud83d\udd17 \u590d\u5236\u5f53\u524d\u89c6\u56fe\u94fe\u63a5</button>' +
       '<div class="tl-popover-divider" aria-hidden="true"></div>' +
       '<button type="button" class="tl-popover-item" data-exp="md">\ud83d\udccb \u590d\u5236 Markdown \u7b80\u62a5</button>' +
@@ -3110,6 +3178,7 @@
     var idx = days.findIndex(function(d) { return d.d === appState.currentDate; });
     var next = idx + delta;
     if (idx < 0 || next < 0 || next >= days.length) return;
+    if (appState.view === 'monthly') appState.view = 'hourly';
     selectDate(days[next].d);
   }
 
@@ -3345,6 +3414,7 @@
       var action = actionEl.getAttribute('data-action');
 
       if (action === 'pick-day') {
+        if (appState.view === 'monthly') appState.view = 'hourly';
         selectDate(actionEl.getAttribute('data-date'));
       } else if (action === 'prev-day') {
         stepDay(1);
